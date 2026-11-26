@@ -13,10 +13,12 @@ Hot state lives in Redis (key ``gov:health:{model_id}``), history in Postgres
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any, Protocol
 
-from governor.errors import FailureClass
+from governor.errors import MODEL_FAULTS, FailureClass
 
 
 class HealthState(StrEnum):
@@ -46,8 +48,15 @@ class ModelHealth:
 
 
 def on_success(h: ModelHealth, now: float) -> ModelHealth:
-    """TODO(P1-T2): implement; HALF_OPEN -> HEALTHY, reset counters."""
-    raise NotImplementedError
+    """Record a successful model response and reset circuit-breaker state."""
+    return ModelHealth(
+        model_id=h.model_id,
+        state=HealthState.HEALTHY,
+        consecutive_failures=0,
+        until=0.0,
+        last_ok=now,
+        last_failure=None,
+    )
 
 
 def on_failure(
@@ -60,13 +69,152 @@ def on_failure(
     cooldown_s: int,
     dead_recheck_s: int,
 ) -> ModelHealth:
-    """TODO(P1-T2): implement transitions per docs/ROUTING.md §5 table.
+    """Apply one model-fault event without changing request-specific failures."""
+    if failure not in MODEL_FAULTS:
+        return h
 
-    BAD_REQUEST / CONTEXT / NETWORK must NOT change model health (not the model's fault).
-    """
-    raise NotImplementedError
+    if failure == FailureClass.QUOTA:
+        return ModelHealth(
+            model_id=h.model_id,
+            state=HealthState.COOLDOWN,
+            consecutive_failures=h.consecutive_failures + 1,
+            until=now + cooldown_s,
+            last_ok=h.last_ok,
+            last_failure=failure,
+        )
+
+    if failure in {FailureClass.AUTH, FailureClass.NOT_FOUND}:
+        return ModelHealth(
+            model_id=h.model_id,
+            state=HealthState.DEAD,
+            consecutive_failures=h.consecutive_failures + 1,
+            until=now + dead_recheck_s,
+            last_ok=h.last_ok,
+            last_failure=failure,
+        )
+
+    if h.state == HealthState.HALF_OPEN:
+        return ModelHealth(
+            model_id=h.model_id,
+            state=HealthState.OPEN,
+            consecutive_failures=h.consecutive_failures + 1,
+            until=now + open_for_s,
+            last_ok=h.last_ok,
+            last_failure=failure,
+        )
+
+    failures = h.consecutive_failures + 1
+    if failures >= threshold:
+        return ModelHealth(
+            model_id=h.model_id,
+            state=HealthState.OPEN,
+            consecutive_failures=failures,
+            until=now + open_for_s,
+            last_ok=h.last_ok,
+            last_failure=failure,
+        )
+
+    return ModelHealth(
+        model_id=h.model_id,
+        state=HealthState.DEGRADED,
+        consecutive_failures=failures,
+        until=h.until,
+        last_ok=h.last_ok,
+        last_failure=failure,
+    )
 
 
 def is_routable(h: ModelHealth, now: float) -> bool:
-    """TODO(P1-T2): time-based transitions (OPEN->HALF_OPEN, COOLDOWN->UNKNOWN, ...)."""
-    raise NotImplementedError
+    """Return whether a health record is routable at this time."""
+    effective = apply_time_transition(h, now)
+    return effective.state in ROUTABLE
+
+
+def apply_time_transition(h: ModelHealth, now: float) -> ModelHealth:
+    """Advance OPEN/COOLDOWN/DEAD states whose deadlines have elapsed."""
+    if h.state == HealthState.OPEN and h.until <= now:
+        return ModelHealth(
+            model_id=h.model_id,
+            state=HealthState.HALF_OPEN,
+            consecutive_failures=h.consecutive_failures,
+            until=0.0,
+            last_ok=h.last_ok,
+            last_failure=h.last_failure,
+        )
+    if h.state in {HealthState.COOLDOWN, HealthState.DEAD} and h.until <= now:
+        return ModelHealth(
+            model_id=h.model_id,
+            state=HealthState.UNKNOWN,
+            consecutive_failures=h.consecutive_failures,
+            until=0.0,
+            last_ok=h.last_ok,
+            last_failure=h.last_failure,
+        )
+    return h
+
+
+class RedisProtocol(Protocol):
+    async def hgetall(self, name: str) -> Mapping[str, str]: ...
+
+    async def hset(self, name: str, mapping: Mapping[str, Any]) -> int: ...
+
+    async def ping(self) -> bool: ...
+
+
+class HealthStore:
+    """Store model health in Redis with an in-process fallback on Redis failures."""
+
+    def __init__(self, redis: RedisProtocol | None = None, prefix: str = "gov") -> None:
+        self.redis = redis
+        self.prefix = prefix.strip().strip(":")
+        self._memory: dict[str, ModelHealth] = {}
+
+    def _key(self, model_id: str) -> str:
+        return f"{self.prefix}:health:{model_id}"
+
+    async def get(self, model_id: str) -> ModelHealth:
+        if self.redis is not None:
+            try:
+                await self.redis.ping()
+                raw = await self.redis.hgetall(self._key(model_id))
+                if raw:
+                    return self._deserialize(model_id, raw)
+            except Exception:
+                pass
+        return self._memory.get(model_id, ModelHealth(model_id=model_id))
+
+    async def set(self, health: ModelHealth) -> None:
+        self._memory[health.model_id] = health
+        if self.redis is not None:
+            try:
+                await self.redis.ping()
+                await self.redis.hset(
+                    self._key(health.model_id),
+                    mapping=self._serialize(health),
+                )
+            except Exception:
+                pass
+
+    @staticmethod
+    def _serialize(health: ModelHealth) -> dict[str, str]:
+        return {
+            "state": health.state.value,
+            "consecutive_failures": str(health.consecutive_failures),
+            "until": str(health.until),
+            "last_ok": str(health.last_ok),
+            "last_failure": health.last_failure.value if health.last_failure else "",
+        }
+
+    @staticmethod
+    def _deserialize(model_id: str, raw: Mapping[str, str]) -> ModelHealth:
+        state = HealthState(str(raw.get("state", HealthState.UNKNOWN.value)))
+        failure_text = str(raw.get("last_failure", ""))
+        failure = FailureClass(failure_text) if failure_text else None
+        return ModelHealth(
+            model_id=model_id,
+            state=state,
+            consecutive_failures=int(raw.get("consecutive_failures", "0")),
+            until=float(raw.get("until", "0")),
+            last_ok=float(raw.get("last_ok", "0")),
+            last_failure=failure,
+        )

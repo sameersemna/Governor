@@ -37,10 +37,18 @@ class UpstreamClient:
         r.raise_for_status()
         return parse_models(r.json(), self.cfg.catalog)
 
-    async def chat_completion(self, body: dict[str, Any]) -> httpx.Response:
+    async def chat_completion(
+        self,
+        body: dict[str, Any],
+        request_timeout: float | httpx.Timeout | None = None,
+    ) -> httpx.Response:
         """Non-streaming call. Caller classifies failures (governor.errors)."""
-        # TODO(P1-T3): per-request timeout override, telemetry hooks
-        return await self._http.post("chat/completions", json=body)
+        # TODO(P1-T5): add telemetry hooks
+        return await self._http.post(
+            "chat/completions",
+            json=body,
+            timeout=request_timeout,
+        )
 
     async def stream_chat_completion(self, body: dict[str, Any]) -> AsyncIterator[bytes]:
         """Streaming call yielding raw SSE bytes.

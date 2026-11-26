@@ -44,6 +44,11 @@ Then `heuristic_decide`. Features override answers where certain (has tools ⇒ 
 has images ⇒ a `vision_*` type).
 
 Confidence below 0.6 ⇒ treat complexity one level higher (cheap insurance).
+The heuristic implementation is deterministic and uses image/tool feature overrides,
+task keywords, `hard_prompt_tokens`, and per-task confidence values configured under
+`decision`. Prompt estimates use `prompt_chars_per_token`, session hashes use
+`session_key_chars`, and the decision cache text uses `decision_prompt_chars` under
+`routing`.
 
 ### Decision model wire format
 
@@ -110,6 +115,8 @@ last 24 h; unknown ⇒ 0.5.
 
 Routable: UNKNOWN, HEALTHY, DEGRADED (score penalty ×0.7), HALF_OPEN (only if no HEALTHY
 alternative scores within 10 %, to limit trial traffic on real requests).
+Health state is persisted as Redis hashes and falls back to an in-process copy when Redis
+is unavailable. OPEN/COOLDOWN/DEAD deadlines advance lazily on read.
 
 If **NETWORK** errors hit 3 different models within 30 s, mark the *upstream* down, return
 503 fast, and probe `/v1/models` every 10 s until it's back.

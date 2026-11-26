@@ -14,12 +14,12 @@ checkbox ticked. IDs are referenced from `TODO(Px-Ty)` comments in the code.
 Goal: point Copilot/Kilo at `http://zidan:20140/v1` model `coder` and it just works, even
 when individual upstream models are down.
 
-- [ ] **P1-T1 Request features + heuristic decision** — implement `router/features.extract`
+- [x] **P1-T1 Request features + heuristic decision** — implement `router/features.extract`
   and `router/decision.heuristic_decide`.
   *Accept:* tests for image detection (both `image_url` and `input_image` parts), tools,
   token estimate, session key stability (same system+first user msg ⇒ same key), and ≥ 10
   heuristic cases covering every TaskType.
-- [ ] **P1-T2 Health state machine** — implement `health.on_success/on_failure/is_routable`
+- [x] **P1-T2 Health state machine** — implement `health.on_success/on_failure/is_routable`
   exactly per ROUTING.md §5, plus `HealthStore` (Redis hash per model, in-memory fallback).
   *Accept:* one test per table row; fakeredis store round-trip; Redis-down fallback test.
 - [ ] **P1-T3 Selection with static priors** — `router/select.select_route` using catalog +
