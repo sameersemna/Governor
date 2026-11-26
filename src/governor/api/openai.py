@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import time
 import uuid
 from typing import Any
@@ -84,12 +85,17 @@ async def chat_completions(
     catalog: list[UpstreamModel] = state.catalog
     health_states = {model.id: await state.health_store.get(model.id) for model in catalog}
     now = time.time()
+    pinned_model = await state.pin_store.get(features.session_key)
     route = select_route(
         catalog,
         cfg.profiles[profile],
         features,
         priors=cfg.priors.get(profile, {}),
         health_states=health_states,
+        pinned_model=pinned_model,
+        observation_counts=state.observation_counts,
+        exploration_draw=random.random(),
+        exploration_rate=cfg.routing.exploration_rate,
         now=now,
     )
     route_id = str(uuid.uuid4())
@@ -194,6 +200,8 @@ async def chat_completions(
 
     chosen = result.model_id
     fallback_count = len([model_id for model_id in fallbacks if model_id in result.failures])
+    if not x_governor_model:
+        await state.pin_store.set(features.session_key, chosen)
 
     if upstream_body.get("stream") is True:
         chunks = result.chunks

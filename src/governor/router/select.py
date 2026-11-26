@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 
 from governor.catalog import UpstreamModel, prior_for
 from governor.config import ProfileConfig, RoutingConfig
@@ -29,6 +30,38 @@ class Route:
     reason: str = ""  # human-readable, logged and returned in x-governor-reason
 
 
+class InMemoryPinStore:
+    def __init__(self) -> None:
+        self._pins: dict[str, str] = {}
+
+    async def get(self, session_key: str) -> str | None:
+        return self._pins.get(session_key)
+
+    async def set(self, session_key: str, model_id: str) -> None:
+        self._pins[session_key] = model_id
+
+
+class RedisPinStore:
+    def __init__(self, redis: Any, *, prefix: str = "gov", ttl_s: int = 7200) -> None:
+        self.redis = redis
+        self.prefix = prefix.strip().strip(":")
+        self.ttl_s = ttl_s
+
+    def _key(self, session_key: str) -> str:
+        return f"{self.prefix}:pin:{session_key}"
+
+    async def get(self, session_key: str) -> str | None:
+        value = await self.redis.get(self._key(session_key))
+        if isinstance(value, bytes):
+            return value.decode("utf-8")
+        if isinstance(value, str):
+            return value
+        return None
+
+    async def set(self, session_key: str, model_id: str) -> None:
+        await self.redis.set(self._key(session_key), model_id, ex=self.ttl_s)
+
+
 def select_route(
     catalog: list[UpstreamModel],
     profile: ProfileConfig,
@@ -37,6 +70,10 @@ def select_route(
     priors: Mapping[str, float],
     health_states: Mapping[str, ModelHealth] | None = None,
     routing_config: RoutingConfig | None = None,
+    pinned_model: str | None = None,
+    observation_counts: Mapping[str, int] | None = None,
+    exploration_draw: float | None = None,
+    exploration_rate: float | None = None,
     now: float,
 ) -> Route:
     """Select a static-prior primary and provider/family-diverse fallbacks."""
@@ -136,11 +173,48 @@ def select_route(
         reverse=True,
     )
     primary = ranked[0]
+    route_reason = f"top static prior {prior_for(primary.id, dict(priors)):.2f}"
+
+    pinned_candidate = (
+        next((model for model in ranked if model.id == pinned_model), None)
+        if pinned_model is not None
+        else None
+    )
+    if pinned_candidate is not None:
+        primary = pinned_candidate
+        route_reason = "pinned"
+    else:
+        exploration_threshold = (
+            exploration_rate if exploration_rate is not None else cfg.exploration_rate
+        )
+        counts = observation_counts or {}
+        if (
+            features.profile != "coder-high"
+            and exploration_draw is not None
+            and exploration_draw < exploration_threshold
+        ):
+            promising = [
+                model
+                for model in ranked
+                if counts.get(model.id, 0) < 20 and prior_for(model.id, dict(priors)) >= 0.6
+            ]
+            if promising:
+                primary = max(
+                    promising,
+                    key=lambda model: (
+                        prior_for(model.id, dict(priors)),
+                        model.context,
+                        model.id,
+                    ),
+                )
+                route_reason = "explore"
+
+    ranking = [primary, *[model for model in ranked if model.id != primary.id]]
     fallbacks: list[str] = []
     providers = {primary.provider}
     families = {primary.family}
 
-    for model in ranked[1:]:
+    for model in ranking[1:]:
         if len(fallbacks) >= cfg.max_fallbacks:
             break
         if model.provider not in providers:
@@ -153,13 +227,12 @@ def select_route(
         else:
             fallbacks.append(model.id)
 
-    score = prior_for(primary.id, dict(priors))
     return Route(
         profile=features.profile,
         primary=primary.id,
         fallbacks=fallbacks,
         pattern=profile.pattern,
-        reason=f"top static prior {score:.2f}",
+        reason=route_reason,
     )
 
 

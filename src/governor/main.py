@@ -30,6 +30,7 @@ from governor.health import HealthStore, RedisHealthAdapter
 from governor.probes import GovernorScheduler
 from governor.router.decision import RedisDecisionAdapter, SystemOneDecisionClient
 from governor.router.scoring import ScoreBreakdown
+from governor.router.select import RedisPinStore
 from governor.telemetry import RequestLeg, TelemetryWriter
 from governor.upstream import UpstreamClient
 
@@ -64,6 +65,12 @@ class AppState:
             redis=RedisHealthAdapter(redis),
             prefix=secrets.redis_prefix,
         )
+        self.pin_store = RedisPinStore(
+            redis,
+            prefix=secrets.redis_prefix,
+            ttl_s=cfg.routing.session_pin_ttl_s,
+        )
+        self.observation_counts: dict[str, int] = {}
         self.decision_client = SystemOneDecisionClient(
             cfg,
             redis=RedisDecisionAdapter(redis),
