@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -39,6 +41,30 @@ class SinglePatternResult:
     error_code: str = ""
 
 
+@asynccontextmanager
+async def _pattern_client(app_or_upstream: Any) -> AsyncIterator[httpx.AsyncClient]:
+    real_http = getattr(app_or_upstream, "_http", None)
+    if isinstance(real_http, httpx.AsyncClient):
+        yield real_http
+    elif isinstance(app_or_upstream, httpx.AsyncClient):
+        yield app_or_upstream
+    else:
+        transport = httpx.ASGITransport(app=app_or_upstream)
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://governor-upstream",
+        ) as client:
+            yield client
+
+
+def _chat_endpoint(app_or_upstream: Any) -> str:
+    if isinstance(getattr(app_or_upstream, "_http", None), httpx.AsyncClient):
+        return "chat/completions"
+    if isinstance(app_or_upstream, httpx.AsyncClient):
+        return "chat/completions"
+    return "/v1/chat/completions"
+
+
 async def single(
     app_or_upstream: Any,
     primary: str,
@@ -58,10 +84,8 @@ async def single(
         for model_id in [primary, *fallbacks]
     }
 
-    transport = httpx.ASGITransport(app=app_or_upstream)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://governor-upstream"
-    ) as client:
+    endpoint = _chat_endpoint(app_or_upstream)
+    async with _pattern_client(app_or_upstream) as client:
         for model_id in [primary, *fallbacks]:
             upstream_body = dict(body)
             upstream_body["model"] = model_id
@@ -71,7 +95,7 @@ async def single(
                     first_byte = False
                     async with client.stream(
                         "POST",
-                        "/v1/chat/completions",
+                        endpoint,
                         json=upstream_body,
                         timeout=ttft_deadline_s,
                     ) as response:
@@ -150,7 +174,7 @@ async def single(
                     try:
                         response = await asyncio.wait_for(
                             client.post(
-                                "/v1/chat/completions",
+                                endpoint,
                                 json=upstream_body,
                                 timeout=ttft_deadline_s,
                             ),

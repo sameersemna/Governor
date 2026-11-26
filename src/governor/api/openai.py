@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from typing import Any
 
-import httpx
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from governor.catalog import UpstreamModel
-from governor.errors import classify_status
 from governor.router.features import extract
+from governor.router.patterns import single
 from governor.router.select import select_route
 from governor.telemetry import RequestLeg
 from governor.upstream import UpstreamClient
@@ -77,12 +77,15 @@ async def chat_completions(
     }
     features = extract(profile, body, headers)
     catalog: list[UpstreamModel] = state.catalog
+    health_states = {model.id: await state.health_store.get(model.id) for model in catalog}
+    now = time.time()
     route = select_route(
         catalog,
         cfg.profiles[profile],
         features,
         priors=cfg.priors.get(profile, {}),
-        now=uuid.uuid4().time,
+        health_states=health_states,
+        now=now,
     )
     route_id = str(uuid.uuid4())
 
@@ -104,80 +107,75 @@ async def chat_completions(
             },
         )
 
-    chosen = x_governor_model or route.primary
+    primary = x_governor_model or route.primary
+    fallbacks = [] if x_governor_model else route.fallbacks
     upstream_body = dict(body)
-    upstream_body["model"] = chosen
+    upstream_body["model"] = primary
     upstream: UpstreamClient = state.upstream
+    primary_health = await state.health_store.get(primary)
+    result = await single(
+        upstream,
+        primary,
+        fallbacks,
+        upstream_body,
+        primary_health,
+        now=now,
+        ttft_deadline_s=cfg.routing.ttft_deadline_s,
+        health_config=cfg.health,
+    )
+    for model_health in result.model_health.values():
+        await state.health_store.set(model_health)
 
-    try:
-        if upstream_body.get("stream") is True:
-            response = await upstream._http.send(
-                upstream._http.build_request(
-                    "POST",
-                    "chat/completions",
-                    json=upstream_body,
-                ),
-                stream=True,
-            )
-        else:
-            response = await upstream.chat_completion(upstream_body)
-    except httpx.HTTPError:
-        return JSONResponse(
-            status_code=502,
-            content={
-                "error": {
-                    "message": "Upstream request failed",
-                    "type": "upstream_failed",
-                    "code": "upstream_failed",
-                }
-            },
-            headers={
-                "x-governor-route-id": route_id,
-                "x-governor-fallbacks": "0",
-                "x-governor-reason": route.reason,
-            },
-        )
-
-    if response.status_code >= 400:
-        failure = classify_status(response.status_code, response.text)
-        await response.aread()
+    if not result.ok:
         await state.telemetry.enqueue(
             RequestLeg(
                 route_id=route_id,
                 profile=profile,
-                model_id=chosen,
+                model_id=primary,
                 leg_role="primary",
                 pattern=route.pattern,
                 stream=bool(upstream_body.get("stream")),
                 ok=False,
-                failure=failure.value if failure else "upstream_failed",
+                failure=result.error_code,
             )
         )
         return JSONResponse(
-            status_code=response.status_code,
-            content=response.json()
-            if response.headers.get("content-type", "").startswith("application/json")
-            else {
+            status_code=503,
+            content={
                 "error": {
-                    "message": "Upstream error",
-                    "type": failure.value if failure else "upstream_failed",
+                    "message": "All upstream models failed",
+                    "type": "upstream_failed",
+                    "code": "upstream_failed",
+                    "details": [
+                        f"{model_id}:{failure.value}"
+                        for model_id, failure in result.failures.items()
+                    ],
                 }
             },
             headers={
-                "x-governor-model": chosen,
                 "x-governor-route-id": route_id,
-                "x-governor-fallbacks": "0",
+                "x-governor-fallbacks": str(
+                    len([item for item in fallbacks if item in result.failures])
+                ),
                 "x-governor-reason": route.reason,
             },
         )
 
+    chosen = result.model_id
+    fallback_count = len([model_id for model_id in fallbacks if model_id in result.failures])
+
     if upstream_body.get("stream") is True:
+        chunks = result.chunks
 
         async def stream() -> Any:
-            async for chunk in response.aiter_bytes():
+            for chunk in chunks:
                 yield chunk
+            if result.failures.get(chosen) is not None:
+                yield (
+                    b'data: {"error":{"message":"Upstream stream ended before [DONE]",'
+                    b'"type":"protocol_error"}}\n\ndata: [DONE]\n\n'
+                )
 
-        rewritten = response.headers.copy()
         await state.telemetry.enqueue(
             RequestLeg(
                 route_id=route_id,
@@ -191,18 +189,28 @@ async def chat_completions(
         )
         return StreamingResponse(
             stream(),
-            status_code=response.status_code,
+            status_code=200,
             media_type="text/event-stream",
             headers={
-                **dict(rewritten),
                 "x-governor-model": chosen,
                 "x-governor-route-id": route_id,
-                "x-governor-fallbacks": "0",
+                "x-governor-fallbacks": str(fallback_count),
                 "x-governor-reason": route.reason,
             },
         )
 
-    payload = response.json()
+    if result.response is None:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "error": {
+                    "message": "Upstream returned no completion",
+                    "type": "upstream_failed",
+                    "code": "upstream_failed",
+                }
+            },
+        )
+    payload = result.response.json()
     if cfg.server.rewrite_model_field and isinstance(payload, dict):
         payload["model"] = profile
     await state.telemetry.enqueue(
@@ -217,12 +225,12 @@ async def chat_completions(
         )
     )
     return JSONResponse(
-        status_code=response.status_code,
+        status_code=result.response.status_code,
         content=payload,
         headers={
             "x-governor-model": chosen,
             "x-governor-route-id": route_id,
-            "x-governor-fallbacks": "0",
+            "x-governor-fallbacks": str(fallback_count),
             "x-governor-reason": route.reason,
         },
     )
