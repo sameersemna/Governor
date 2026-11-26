@@ -101,6 +101,16 @@ decision:
   enabled: true
   timeout_ms: 1200
   cache_ttl_s: 600
+  hard_prompt_tokens: 30000
+  confidence_threshold: 0.6
+  heuristic_confidence:
+    vision: 0.95
+    agentic: 0.95
+    debug: 0.90
+    review: 0.90
+    code_edit: 0.85
+    code_gen: 0.85
+    chat: 0.75
   chain:
     - oc/jev-1.13-free
     - openrouter/typesafe/jev-1.13
@@ -129,6 +139,9 @@ routing:
   exploration_rate: 0.05          # small share of traffic tries promising unproven models
   session_pin_ttl_s: 7200
   context_safety_margin: 1.15
+  prompt_chars_per_token: 3.5
+  session_key_chars: 16
+  decision_prompt_chars: 2000
 
 evals:
   schedule_cron: "30 3 * * *"     # nightly, Europe/Berlin

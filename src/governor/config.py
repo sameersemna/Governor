@@ -73,10 +73,25 @@ class ProfileConfig(BaseModel):
     weights: Weights = Field(default_factory=Weights)
 
 
+class HeuristicConfidenceConfig(BaseModel):
+    vision: float = 0.95
+    agentic: float = 0.95
+    debug: float = 0.90
+    review: float = 0.90
+    code_edit: float = 0.85
+    code_gen: float = 0.85
+    chat: float = 0.75
+
+
 class DecisionConfig(BaseModel):
     enabled: bool = True
     timeout_ms: int = 1200
     cache_ttl_s: int = 600
+    hard_prompt_tokens: int = 30000
+    confidence_threshold: float = 0.6
+    heuristic_confidence: HeuristicConfidenceConfig = Field(
+        default_factory=HeuristicConfidenceConfig
+    )
     chain: list[str] = Field(default_factory=list)
 
 
@@ -102,6 +117,9 @@ class RoutingConfig(BaseModel):
     exploration_rate: float = 0.05
     session_pin_ttl_s: int = 7200
     context_safety_margin: float = 1.15
+    prompt_chars_per_token: float = 3.5
+    session_key_chars: int = 16
+    decision_prompt_chars: int = 2000
 
 
 class EvalsConfig(BaseModel):
