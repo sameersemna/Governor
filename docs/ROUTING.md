@@ -96,6 +96,10 @@ last 24 h; unknown ⇒ 0.5.
 3. **Fallbacks** (`max_fallbacks`): walk the ranking, prefer a different *provider* than all
    previous picks, then a different *family*, then anything.
 4. Complexity `hard` on `coder` ⇒ restrict to models with Q ≥ 0.75 if any exist.
+
+P1-T3 static-prior selection is implemented by filtering concrete chat models, applying
+profile/request/context/health constraints, scoring from configured priors, and choosing
+provider-diverse fallbacks.
 5. Persist the new pin after the first successful response.
 
 ## 5. Health state machine

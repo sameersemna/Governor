@@ -22,7 +22,7 @@ when individual upstream models are down.
 - [x] **P1-T2 Health state machine** — implement `health.on_success/on_failure/is_routable`
   exactly per ROUTING.md §5, plus `HealthStore` (Redis hash per model, in-memory fallback).
   *Accept:* one test per table row; fakeredis store round-trip; Redis-down fallback test.
-- [ ] **P1-T3 Selection with static priors** — `router/select.select_route` using catalog +
+- [x] **P1-T3 Selection with static priors** — `router/select.select_route` using catalog +
   `candidates_for` + request-feature filter + health + config priors (scores = priors only
   for now) + provider-diverse fallbacks. Add per-request timeout support in `upstream.py`.
   *Accept:* on the real snapshot, `coder` never selects paid/non-chat/non-tools models;

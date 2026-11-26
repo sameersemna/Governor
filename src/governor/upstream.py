@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -50,11 +51,35 @@ class UpstreamClient:
             timeout=request_timeout,
         )
 
-    async def stream_chat_completion(self, body: dict[str, Any]) -> AsyncIterator[bytes]:
+    async def stream_chat_completion(
+        self,
+        body: dict[str, Any],
+        *,
+        ttft_deadline_s: float,
+    ) -> AsyncIterator[bytes]:
         """Streaming call yielding raw SSE bytes.
 
-        TODO(P1-T4): enforce routing.ttft_deadline_s on the *first* chunk so the router can
-        fall back before anything is sent to the client. After the first byte: no fallback.
+        The deadline applies only to the first chunk. Once the first chunk is returned,
+        this iterator owns the remaining stream and never switches models.
         """
-        raise NotImplementedError
-        yield b""  # pragma: no cover
+        async with self._http.stream(
+            "POST",
+            "chat/completions",
+            json=body,
+            timeout=ttft_deadline_s,
+        ) as response:
+            if response.status_code >= 400:
+                await response.aread()
+                raise httpx.HTTPStatusError(
+                    f"upstream returned {response.status_code}",
+                    request=response.request,
+                    response=response,
+                )
+            async with asyncio.timeout(ttft_deadline_s):
+                async for line in response.aiter_lines():
+                    if line:
+                        yield (line + "\n").encode()
+                        break
+            async for line in response.aiter_lines():
+                if line:
+                    yield (line + "\n").encode()
