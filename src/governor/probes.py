@@ -15,8 +15,12 @@ Every probe writes a probe_results row and feeds health.on_success / on_failure.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -31,6 +35,164 @@ from governor.health import HealthState, HealthStore, on_failure, on_success
 from governor.upstream import UpstreamClient
 
 log = structlog.get_logger("governor.probes")
+
+
+async def probe_tool_capability(
+    upstream: UpstreamClient,
+    model_id: str,
+    *,
+    max_tokens: int,
+) -> bool:
+    """Force a tiny function call and verify that arguments are valid JSON."""
+    body = {
+        "model": model_id,
+        "messages": [{"role": "user", "content": "Call the verification function."}],
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": "__governor_probe",
+                    "description": "Return a JSON object for Governor capability verification.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"ok": {"type": "boolean"}},
+                        "required": ["ok"],
+                    },
+                },
+            }
+        ],
+        "tool_choice": {
+            "type": "function",
+            "function": {"name": "__governor_probe"},
+        },
+        "stream": False,
+        "max_tokens": max_tokens,
+    }
+    try:
+        response = await upstream.chat_completion(body)
+        if response.status_code >= 400:
+            return False
+        payload = response.json()
+    except (httpx.HTTPError, ValueError, json.JSONDecodeError):
+        return False
+
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    if not isinstance(choices, list) or not choices:
+        return False
+    message = choices[0].get("message") if isinstance(choices[0], dict) else None
+    if not isinstance(message, dict):
+        return False
+    tool_calls = message.get("tool_calls")
+    if not isinstance(tool_calls, list) or not tool_calls:
+        return False
+    function = tool_calls[0].get("function") if isinstance(tool_calls[0], dict) else None
+    if not isinstance(function, dict) or function.get("name") != "__governor_probe":
+        return False
+    arguments = function.get("arguments")
+    if isinstance(arguments, dict):
+        parsed = arguments
+    elif isinstance(arguments, str):
+        try:
+            parsed = json.loads(arguments)
+        except json.JSONDecodeError:
+            return False
+    else:
+        return False
+    return isinstance(parsed, dict)
+
+
+def _response_text(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return ""
+    message = choices[0].get("message") if isinstance(choices[0], dict) else None
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "".join(parts)
+    return ""
+
+
+async def probe_vision_capability(
+    upstream: UpstreamClient,
+    model_id: str,
+    image_path: Path,
+    *,
+    max_tokens: int,
+) -> bool:
+    """Send the gov42 vision fixture and require the response to contain 42."""
+    try:
+        image_bytes = await asyncio.to_thread(image_path.read_bytes)
+    except OSError:
+        return False
+    image_data = base64.b64encode(image_bytes).decode("ascii")
+    body = {
+        "model": model_id,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Read the number in this image. Reply with only the number.",
+                    },
+                    {
+                        "type": "input_image",
+                        "image_url": f"data:image/png;base64,{image_data}",
+                    },
+                ],
+            }
+        ],
+        "stream": False,
+        "max_tokens": max_tokens,
+    }
+    try:
+        response = await upstream.chat_completion(body)
+        if response.status_code >= 400:
+            return False
+        text = _response_text(response.json())
+    except (httpx.HTTPError, ValueError, json.JSONDecodeError):
+        return False
+    return "42" in text
+
+
+@dataclass(frozen=True)
+class CapabilityProbeResult:
+    verified_tools: bool
+    verified_vision: bool
+
+
+async def probe_capabilities(
+    upstream: UpstreamClient,
+    model_id: str,
+    image_path: Path,
+    health_config: HealthConfig,
+) -> CapabilityProbeResult:
+    """Probe tools and vision once on discovery."""
+    verified_tools = await probe_tool_capability(
+        upstream,
+        model_id,
+        max_tokens=health_config.capability_tool_probe_max_tokens,
+    )
+    verified_vision = await probe_vision_capability(
+        upstream,
+        model_id,
+        image_path,
+        max_tokens=health_config.capability_vision_probe_max_tokens,
+    )
+    return CapabilityProbeResult(
+        verified_tools=verified_tools,
+        verified_vision=verified_vision,
+    )
 
 
 def liveness_should_skip(health: Any, *, now: float, interval_s: float) -> bool:

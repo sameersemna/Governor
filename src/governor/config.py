@@ -106,6 +106,8 @@ class HealthConfig(BaseModel):
     full_sweep_interval_s: int = 86400
     sweep_concurrency: int = 4
     capability_probe_on_discovery: bool = True
+    capability_tool_probe_max_tokens: int = 64
+    capability_vision_probe_max_tokens: int = 64
     circuit: CircuitConfig = Field(default_factory=CircuitConfig)
     quota_cooldown_default_s: int = 3600
     dead_recheck_s: int = 86400
@@ -120,6 +122,7 @@ class RoutingConfig(BaseModel):
     prompt_chars_per_token: float = 3.5
     session_key_chars: int = 16
     decision_prompt_chars: int = 2000
+    verified_capability_bonus: float = 0.05
 
 
 class EvalsConfig(BaseModel):

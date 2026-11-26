@@ -55,16 +55,24 @@ def select_route(
         if not profile.allow_paid and model.tier == "paid":
             reasons.add("paid model excluded")
             continue
-        if profile.requires.tools and not model.capabilities.tools:
+        effective_tools = (
+            model.verified_tools if model.verified_tools is not None else model.capabilities.tools
+        )
+        effective_vision = (
+            model.verified_vision
+            if model.verified_vision is not None
+            else model.capabilities.vision
+        )
+        if profile.requires.tools and not effective_tools:
             reasons.add("missing tools")
             continue
-        if profile.requires.vision and not model.capabilities.vision:
+        if profile.requires.vision and not effective_vision:
             reasons.add("missing vision")
             continue
-        if features.has_images and not model.capabilities.vision:
+        if features.has_images and not effective_vision:
             reasons.add("request needs vision")
             continue
-        if features.has_tools and not model.capabilities.tools:
+        if features.has_tools and not effective_tools:
             reasons.add("request needs tools")
             continue
         if model.context < profile.requires.min_context:
@@ -108,12 +116,19 @@ def select_route(
     ranked = sorted(
         candidates,
         key=lambda model: (
-            prior_for(model.id, dict(priors))
-            * (
-                0.7
-                if states.get(model.id, ModelHealth(model_id=model.id)).state
-                == HealthState.DEGRADED
-                else 1.0
+            (
+                prior_for(model.id, dict(priors))
+                * (
+                    0.7
+                    if states.get(model.id, ModelHealth(model_id=model.id)).state
+                    == HealthState.DEGRADED
+                    else 1.0
+                )
+                + cfg.verified_capability_bonus
+                * (
+                    int(profile.requires.tools and model.verified_tools is True)
+                    + int(profile.requires.vision and model.verified_vision is True)
+                )
             ),
             model.context,
             model.id,

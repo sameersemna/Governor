@@ -114,6 +114,24 @@ class CatalogRepository:
         await session.flush()
         return upstream
 
+    async def update_verified_capabilities(
+        self,
+        model_id: str,
+        *,
+        verified_tools: bool,
+        verified_vision: bool,
+        now: datetime,
+    ) -> bool:
+        async with self._session_factory() as session:
+            model = await session.get(Model, model_id)
+            if model is None:
+                return False
+            model.verified_tools = verified_tools
+            model.verified_vision = verified_vision
+            model.verified_at = now
+            await session.commit()
+            return True
+
 
 class RequestLogRepository:
     def __init__(self, engine: AsyncEngine) -> None:

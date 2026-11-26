@@ -116,6 +116,11 @@ last 24 h; unknown ⇒ 0.5.
    previous picks, then a different *family*, then anything.
 4. Complexity `hard` on `coder` ⇒ restrict to models with Q ≥ 0.75 if any exist.
 
+P2-T2 capability probes use forced function calls for tools and a `gov42.png` image
+probe for vision. Verified capabilities override declared capabilities in candidate
+filtering; `verified_tools: false` or `verified_vision: false` excludes a model for a
+matching requirement, while verified `true` receives `routing.verified_capability_bonus`.
+
 P1-T3 static-prior selection is implemented by filtering concrete chat models, applying
 profile/request/context/health constraints, scoring from configured priors, and choosing
 provider-diverse fallbacks.

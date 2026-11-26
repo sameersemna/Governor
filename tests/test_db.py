@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 
 import pytest
 
@@ -31,5 +32,12 @@ async def test_catalog_repository_syncs_snapshot(
             models,
         )
         assert summary.seen == 625
+        updated = await repository.update_verified_capabilities(
+            "ps/laguna-s-2.1",
+            verified_tools=True,
+            verified_vision=False,
+            now=datetime.now(UTC),
+        )
+        assert updated is True
     finally:
         await engine.dispose()

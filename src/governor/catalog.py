@@ -44,6 +44,9 @@ class UpstreamModel(BaseModel):
     context_length: int = 0
     max_completion_tokens: int = 0
     thinking_levels: list[str] | None = None
+    verified_tools: bool | None = None
+    verified_vision: bool | None = None
+    verified_at: str | None = None
 
     # derived
     cls: ModelClass = "chat"

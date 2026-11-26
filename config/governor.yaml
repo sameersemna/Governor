@@ -127,6 +127,8 @@ health:
   full_sweep_interval_s: 86400    # whole candidate pool, staggered
   sweep_concurrency: 4
   capability_probe_on_discovery: true
+  capability_tool_probe_max_tokens: 64
+  capability_vision_probe_max_tokens: 64
   circuit:
     failure_threshold: 3          # consecutive failures -> OPEN
     open_for_s: 300               # then HALF_OPEN (one trial request)
@@ -142,6 +144,7 @@ routing:
   prompt_chars_per_token: 3.5
   session_key_chars: 16
   decision_prompt_chars: 2000
+  verified_capability_bonus: 0.05
 
 evals:
   schedule_cron: "30 3 * * *"     # nightly, Europe/Berlin
