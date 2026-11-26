@@ -1,6 +1,13 @@
 # Operations
 
-> P1-T7 replaces the placeholders here with verified commands.
+## Health and model smoke tests
+
+```bash
+make check
+GOVERNOR_SMOKE_BASE_URL=http://127.0.0.1:14407/v1 ./scripts/smoke.sh
+curl -fsS http://127.0.0.1:14407/healthz
+curl -fsS http://127.0.0.1:14407/v1/models | jq
+```
 
 ## One-time setup (latitude)
 

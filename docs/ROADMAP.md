@@ -45,7 +45,7 @@ when individual upstream models are down.
   liveness of active set, daily staggered sweep; skip models with recent real successes.
   *Accept:* probe uses `max_tokens: 1`; respects `sweep_concurrency`; failures update
   health; scheduler survives a job raising.
-- [ ] **P1-T7 Deploy** — Dockerfile/compose verified on zidan, `docs/OPERATIONS.md` updated
+- [x] **P1-T7 Deploy** — Dockerfile/compose verified on zidan, `docs/OPERATIONS.md` updated
   with real commands; smoke test script `scripts/smoke.sh` (models, non-stream, stream,
   vision with `evals/assets/gov42.png`).
 
