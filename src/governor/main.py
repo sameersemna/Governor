@@ -11,6 +11,7 @@ import httpx
 import uvicorn
 from fastapi import FastAPI
 
+from governor.api.openai import router as openai_router
 from governor.catalog import UpstreamModel
 from governor.config import GovernorConfig, Secrets, load_config
 from governor.upstream import UpstreamClient
@@ -19,9 +20,15 @@ from governor.upstream import UpstreamClient
 class AppState:
     """Process-wide state. Real persistence lives in Postgres/Redis (see docs/DATA_MODEL.md)."""
 
-    def __init__(self, cfg: GovernorConfig, upstream: UpstreamClient) -> None:
+    def __init__(
+        self,
+        cfg: GovernorConfig,
+        upstream: UpstreamClient,
+        secrets: Secrets,
+    ) -> None:
         self.cfg = cfg
         self.upstream = upstream
+        self.secrets = secrets
         self.catalog: list[UpstreamModel] = []
         self.catalog_loaded_at: float = 0.0
 
@@ -37,7 +44,11 @@ def create_app(
 ) -> FastAPI:
     cfg = cfg or load_config()
     secrets = secrets or Secrets()
-    state = AppState(cfg, UpstreamClient(cfg, secrets.upstream_api_key, upstream_transport))
+    state = AppState(
+        cfg,
+        UpstreamClient(cfg, secrets.upstream_api_key, upstream_transport),
+        secrets,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -70,7 +81,7 @@ def create_app(
             ],
         }
 
-    # TODO(P1-T5): include governor.api.openai router (POST /v1/chat/completions)
+    app.include_router(openai_router, prefix="/v1")
     # TODO(P2-T5): include governor.api.admin router (/governor/*) and /metrics
     return app
 

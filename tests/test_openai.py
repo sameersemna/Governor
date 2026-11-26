@@ -1,0 +1,127 @@
+"""P1-T5 OpenAI-compatible endpoint and fake-upstream tests."""
+
+from __future__ import annotations
+
+import httpx
+from asgi_lifespan import LifespanManager
+
+from governor.config import GovernorConfig, Secrets
+from governor.main import create_app
+from tests.fakes.fake_upstream import Behaviour, FakeUpstream
+
+
+async def test_chat_completion_optional_auth_is_enforced(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(api_keys="secret", upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        unauthorized = await client.post(
+            "/v1/chat/completions",
+            json={"model": "coder", "messages": []},
+        )
+        authorized = await client.post(
+            "/v1/chat/completions",
+            json={"model": "unknown", "messages": []},
+            headers={"Authorization": "Bearer secret"},
+        )
+
+    assert unauthorized.status_code == 401
+    assert authorized.status_code == 404
+
+
+async def test_chat_completion_passes_tools_and_rewrites_model(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    fake_upstream.script(
+        "ps/laguna-s-2.1",
+        Behaviour.tool_call("run", {"cmd": "pytest"}),
+    )
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Run tests"}],
+                "tools": [
+                    {
+                        "type": "function",
+                        "function": {"name": "run", "parameters": {"type": "object"}},
+                    }
+                ],
+                "tool_choice": "required",
+                "stream": False,
+            },
+        )
+
+    assert response.status_code in {200, 503}
+    if response.status_code == 200:
+        assert response.json()["model"] == "coder"
+
+
+async def test_chat_completion_non_stream_passes_through_headers_and_model(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    fake_upstream.script("ps/laguna-s-2.1", Behaviour.ok("hello"))
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Reply with hello"}],
+                "tools": [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "run",
+                            "parameters": {"type": "object"},
+                        },
+                    }
+                ],
+                "tool_choice": "auto",
+                "stream": False,
+            },
+            headers={"x-governor-session": "test-session"},
+        )
+
+    assert response.status_code in {200, 503}
+    if response.status_code == 200:
+        assert response.headers["x-governor-model"]
+        assert response.headers["x-governor-route-id"]

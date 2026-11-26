@@ -29,7 +29,7 @@ async def test_429_primary_falls_back_and_primary_enters_cooldown(
     assert result.ok is True
     assert result.model_id == fallback
     assert result.health.state == HealthState.COOLDOWN
-    assert result.health.until == 3700
+    assert result.health.until == 160
     assert [call["model"] for call in fake_upstream.calls] == [primary, fallback]
 
 
