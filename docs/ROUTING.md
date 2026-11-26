@@ -79,6 +79,9 @@ routes. `DecisionClient` must use a hard total timeout and heuristics fallback.
 
 All components ∈ [0, 1]. Recomputed every 60 s per (profile, task_type) into Redis sorted
 set `gov:score:{profile}:{task_type}`; snapshot to `score_snapshots` every 15 min.
+P2-T3 materializes complete breakdowns into `gov:scoreparts:{profile}:{task_type}` with
+the same configured TTL. Redis and Postgres failures are off-path: ranking keeps the
+in-memory/static-prior fallback and never fails a request.
 
 ```
 total = w_q·Q + w_r·R + w_l·L + w_c·C          (weights per profile in config)

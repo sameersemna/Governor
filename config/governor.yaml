@@ -154,3 +154,14 @@ evals:
 storage:
   # DSNs come from env: GOVERNOR_DATABASE_URL, GOVERNOR_REDIS_URL
   request_log_retention_days: 30
+
+scoring:
+  bayesian_prior_count: 5
+  eval_half_life_h: 168
+  reliability_half_life_h: 6
+  latency_window_h: 24
+  ttft_budget_s: 8
+  tokens_per_s_budget: 80
+  recompute_interval_s: 60
+  snapshot_interval_s: 900
+  score_ttl_s: 600

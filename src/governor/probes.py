@@ -20,6 +20,7 @@ import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,11 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler  # type: ignore[impo
 from governor.config import HealthConfig
 from governor.errors import FailureClass, classify_status, retry_after_s
 from governor.health import HealthState, HealthStore, on_failure, on_success
+from governor.router.scoring import (
+    TASK_TYPES,
+    compute_scores,
+    materialize_scores,
+)
 from governor.upstream import UpstreamClient
 
 log = structlog.get_logger("governor.probes")
@@ -351,6 +357,22 @@ class GovernorScheduler:
             replace_existing=True,
             args=("liveness.sweep", self._full_sweep),
         )
+        self.scheduler.add_job(
+            safe_job,
+            "interval",
+            seconds=self.cfg.scoring.recompute_interval_s,
+            id="score-recompute",
+            replace_existing=True,
+            args=("scoring.recompute", self._score_recompute),
+        )
+        self.scheduler.add_job(
+            safe_job,
+            "interval",
+            seconds=self.cfg.scoring.snapshot_interval_s,
+            id="score-snapshot",
+            replace_existing=True,
+            args=("scoring.snapshot", self._score_snapshot),
+        )
         self.scheduler.start()
 
     async def shutdown(self) -> None:
@@ -400,5 +422,44 @@ class GovernorScheduler:
             concurrency=self.cfg.health.sweep_concurrency,
         )
 
+    async def _score_recompute(self) -> None:
+        now = time.time()
+        for profile_name, profile_cfg in self.cfg.profiles.items():
+            for task_type in TASK_TYPES:
+                scores = compute_scores(
+                    models=self.state.catalog,
+                    profile=profile_name,
+                    task_type=task_type,
+                    priors=self.cfg.priors.get(profile_name, {"*": 0.5}),
+                    weights=profile_cfg.weights,
+                    now=now,
+                    request_logs=[],
+                    probe_results=[],
+                    eval_results=[],
+                    scoring_config=self.cfg.scoring,
+                )
+                self.state.latest_scores[(profile_name, task_type)] = scores
+                await materialize_scores(
+                    self.state.raw_redis,
+                    profile=profile_name,
+                    task_type=task_type,
+                    scores=scores,
+                    ttl_s=self.cfg.scoring.score_ttl_s,
+                )
 
-# TODO(P2-T2): capability probes
+    async def _score_snapshot(self) -> None:
+        snapshot_repository = getattr(
+            self.state,
+            "snapshot_repository",
+            None,
+        )
+        if snapshot_repository is None:
+            return
+        now = datetime.now(UTC)
+        for (profile_name, task_type), scores in self.state.latest_scores.items():
+            await snapshot_repository.insert_many(
+                profile=profile_name,
+                task_type=task_type,
+                scores=scores,
+                now=now,
+            )

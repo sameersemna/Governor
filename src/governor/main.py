@@ -20,9 +20,14 @@ from governor.api.openai import router as openai_router
 from governor.catalog import UpstreamModel, parse_models
 from governor.config import GovernorConfig, Secrets, load_config
 from governor.db import create_database_engine
-from governor.db.repositories import CatalogRepository, RequestLogRepository
+from governor.db.repositories import (
+    CatalogRepository,
+    RequestLogRepository,
+    ScoreSnapshotRepository,
+)
 from governor.health import HealthStore, RedisHealthAdapter
 from governor.probes import GovernorScheduler
+from governor.router.scoring import ScoreBreakdown
 from governor.telemetry import RequestLeg, TelemetryWriter
 from governor.upstream import UpstreamClient
 
@@ -49,9 +54,16 @@ class AppState:
             create_database_engine(secrets.database_url) if secrets.database_url else None
         )
         redis = Redis.from_url(secrets.redis_url, decode_responses=True)
+        self.raw_redis = redis
         self.health_store = HealthStore(
             redis=RedisHealthAdapter(redis),
             prefix=secrets.redis_prefix,
+        )
+        self.latest_scores: dict[tuple[str, str], list[ScoreBreakdown]] = {}
+        self.snapshot_repository = (
+            ScoreSnapshotRepository(self.database_engine)
+            if self.database_engine is not None
+            else None
         )
 
         request_log_repository = (
@@ -129,6 +141,7 @@ def create_app(
         await state.telemetry.close()
         if state.database_engine is not None:
             await state.database_engine.dispose()
+        await state.raw_redis.aclose()
         await state.upstream.aclose()
 
     app = FastAPI(title="Governor", version="0.0.1", lifespan=lifespan)

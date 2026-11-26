@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from governor.catalog import UpstreamModel
-from governor.db.models import Model, RequestLog, Upstream
+from governor.db.models import Model, RequestLog, ScoreSnapshot, Upstream
+from governor.router.scoring import ScoreBreakdown
 from governor.telemetry import RequestLeg
 
 
@@ -131,6 +132,38 @@ class CatalogRepository:
             model.verified_at = now
             await session.commit()
             return True
+
+
+class ScoreSnapshotRepository:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def insert_many(
+        self,
+        *,
+        profile: str,
+        task_type: str,
+        scores: list[ScoreBreakdown],
+        now: datetime,
+    ) -> None:
+        async with self._session_factory() as session:
+            session.add_all(
+                [
+                    ScoreSnapshot(
+                        profile=profile,
+                        task_type=task_type,
+                        model_id=score.model_id,
+                        quality=score.quality,
+                        reliability=score.reliability,
+                        latency=score.latency,
+                        cost=score.cost,
+                        total=score.total,
+                        at=now,
+                    )
+                    for score in scores
+                ]
+            )
+            await session.commit()
 
 
 class RequestLogRepository:

@@ -56,7 +56,7 @@ when individual upstream models are down.
   script fixes.
 - [x] **P2-T2 Capability probes** — tools (forced function call, JSON parses) and vision
   (`gov42.png` ⇒ "42"); store `verified_*`; selection prefers verified over declared.
-- [ ] **P2-T3 Scoring** — `router/scoring.compute_scores` per ROUTING.md §4 from
+- [x] **P2-T3 Scoring** — `router/scoring.compute_scores` per ROUTING.md §4 from
   request_log + probe_results + priors; job every 60 s → Redis zsets; snapshots.
   *Accept:* pure-function tests with synthetic histories (a fast flaky model loses to a
   slower reliable one under coder weights; priors dominate with no data; decay works).

@@ -135,6 +135,18 @@ class StorageConfig(BaseModel):
     request_log_retention_days: int = 30
 
 
+class ScoringConfig(BaseModel):
+    bayesian_prior_count: int = 5
+    eval_half_life_h: float = 168
+    reliability_half_life_h: float = 6
+    latency_window_h: float = 24
+    ttft_budget_s: float = 8
+    tokens_per_s_budget: float = 80
+    recompute_interval_s: int = 60
+    snapshot_interval_s: int = 900
+    score_ttl_s: int = 600
+
+
 class GovernorConfig(BaseModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     upstream: UpstreamConfig = Field(default_factory=UpstreamConfig)
@@ -146,6 +158,7 @@ class GovernorConfig(BaseModel):
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     evals: EvalsConfig = Field(default_factory=EvalsConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
+    scoring: ScoringConfig = Field(default_factory=ScoringConfig)
 
 
 class Secrets(BaseSettings):
