@@ -60,7 +60,7 @@ when individual upstream models are down.
   request_log + probe_results + priors; job every 60 s → Redis zsets; snapshots.
   *Accept:* pure-function tests with synthetic histories (a fast flaky model loses to a
   slower reliable one under coder weights; priors dominate with no data; decay works).
-- [ ] **P2-T4 DecisionClient** — chain with total timeout, Redis cache, confidence handling,
+- [x] **P2-T4 DecisionClient** — chain with total timeout, Redis cache, confidence handling,
   heuristic fallback; feature overrides.
   *Accept:* timeouts never delay routing more than `decision.timeout_ms`; cache hit path
   makes zero upstream calls.

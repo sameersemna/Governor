@@ -75,6 +75,11 @@ The native Jev/Clef wire shape and confidence fields are now verified, while the
 decision latency is above the configured 1.2 s routing budget for both successful Jev
 routes. `DecisionClient` must use a hard total timeout and heuristics fallback.
 
+P2-T4 uses `/v1/systemone` for native chain calls, Redis at `gov:decision:{sha256}` for
+decisions, a hard total `decision.timeout_ms` budget, confidence-based complexity
+promotion, and feature overrides (`has_tools`/`tool_choice` to agentic and images to
+vision task types).
+
 ## 4. Scoring
 
 All components ∈ [0, 1]. Recomputed every 60 s per (profile, task_type) into Redis sorted

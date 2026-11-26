@@ -27,6 +27,7 @@ from governor.db.repositories import (
 )
 from governor.health import HealthStore, RedisHealthAdapter
 from governor.probes import GovernorScheduler
+from governor.router.decision import RedisDecisionAdapter, SystemOneDecisionClient
 from governor.router.scoring import ScoreBreakdown
 from governor.telemetry import RequestLeg, TelemetryWriter
 from governor.upstream import UpstreamClient
@@ -44,6 +45,7 @@ class AppState:
         cfg: GovernorConfig,
         upstream: UpstreamClient,
         secrets: Secrets,
+        upstream_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.cfg = cfg
         self.upstream = upstream
@@ -58,6 +60,12 @@ class AppState:
         self.health_store = HealthStore(
             redis=RedisHealthAdapter(redis),
             prefix=secrets.redis_prefix,
+        )
+        self.decision_client = SystemOneDecisionClient(
+            cfg,
+            redis=RedisDecisionAdapter(redis),
+            prefix=secrets.redis_prefix,
+            transport=upstream_transport,
         )
         self.latest_scores: dict[tuple[str, str], list[ScoreBreakdown]] = {}
         self.snapshot_repository = (
@@ -128,6 +136,7 @@ def create_app(
         cfg,
         UpstreamClient(cfg, secrets.upstream_api_key, upstream_transport),
         secrets,
+        upstream_transport,
     )
 
     @asynccontextmanager
@@ -138,6 +147,7 @@ def create_app(
         scheduler.start()
         yield
         await scheduler.shutdown()
+        await state.decision_client.aclose()
         await state.telemetry.close()
         if state.database_engine is not None:
             await state.database_engine.dispose()

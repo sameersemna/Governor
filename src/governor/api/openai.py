@@ -76,6 +76,7 @@ async def chat_completions(
         "x-governor-effort": x_governor_effort or "",
     }
     features = extract(profile, body, headers)
+    await state.decision_client.decide(features)
     catalog: list[UpstreamModel] = state.catalog
     health_states = {model.id: await state.health_store.get(model.id) for model in catalog}
     now = time.time()

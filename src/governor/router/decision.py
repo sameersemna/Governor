@@ -12,10 +12,16 @@ docs/ROUTING.md §3 before implementing ``DecisionClient``.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
+import time
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
-from governor.config import DecisionConfig
+import httpx
+
+from governor.config import DecisionConfig, GovernorConfig, Secrets
 from governor.router.features import RequestFeatures
 
 TaskType = Literal[
@@ -49,6 +55,259 @@ QUESTIONS: dict[str, list[str]] = {
 
 class DecisionClient(Protocol):
     async def decide(self, f: RequestFeatures) -> Decision: ...
+
+
+class RedisDecisionCache(Protocol):
+    async def get(self, name: str) -> str | bytes | None: ...
+
+    async def setex(self, name: str, seconds: int, value: str) -> Any: ...
+
+
+class RedisDecisionAdapter:
+    """Typed adapter around redis-py's generic cache methods."""
+
+    def __init__(self, redis: Any) -> None:
+        self._redis = redis
+
+    async def get(self, name: str) -> str | bytes | None:
+        value = await self._redis.get(name)
+        if isinstance(value, (str, bytes)):
+            return value
+        return None
+
+    async def setex(self, name: str, seconds: int, value: str) -> Any:
+        return await self._redis.setex(name, seconds, value)
+
+
+class SystemOneDecisionClient:
+    """Native System One decision client with Redis cache and heuristic fallback."""
+
+    def __init__(
+        self,
+        cfg: GovernorConfig,
+        *,
+        redis: RedisDecisionCache | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        prefix: str = "gov",
+    ) -> None:
+        self.cfg = cfg
+        secrets = Secrets()
+        headers = (
+            {"authorization": f"Bearer {secrets.upstream_api_key}"}
+            if secrets.upstream_api_key
+            else {}
+        )
+        timeout_s = cfg.decision.timeout_ms / 1000
+        self._http = httpx.AsyncClient(
+            base_url=cfg.upstream.base_url.rstrip("/") + "/",
+            headers=headers,
+            timeout=timeout_s,
+            transport=transport,
+        )
+        self.redis = redis
+        self.prefix = prefix.strip().strip(":")
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    def _cache_key(self, features: RequestFeatures) -> str:
+        digest = hashlib.sha256(
+            (features.profile + features.last_user_text[:2000]).encode("utf-8")
+        ).hexdigest()
+        return f"{self.prefix}:decision:{digest}"
+
+    async def _cache_get(self, features: RequestFeatures) -> Decision | None:
+        if self.redis is None:
+            return None
+        try:
+            value = await self.redis.get(self._cache_key(features))
+        except Exception:
+            return None
+        if value is None:
+            return None
+        if isinstance(value, bytes):
+            value = value.decode("utf-8")
+        try:
+            payload = json.loads(value)
+            task_type = payload["task_type"]
+            complexity = payload["complexity"]
+            confidence = float(payload["confidence"])
+            return Decision(
+                task_type=task_type,
+                complexity=complexity,
+                confidence=confidence,
+                source="cache",
+            )
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            return None
+
+    async def _cache_set(self, features: RequestFeatures, decision: Decision) -> None:
+        if self.redis is None:
+            return
+        payload = json.dumps(
+            {
+                "task_type": decision.task_type,
+                "complexity": decision.complexity,
+                "confidence": decision.confidence,
+            }
+        )
+        try:
+            await self.redis.setex(
+                self._cache_key(features),
+                self.cfg.decision.cache_ttl_s,
+                payload,
+            )
+        except Exception:
+            return
+
+    @staticmethod
+    def _systemone_body(features: RequestFeatures, model: str) -> dict[str, Any]:
+        return {
+            "model": model,
+            "state": features.last_user_text,
+            "questions": {
+                "task_type": {
+                    "type": "choice",
+                    "instructions": "Which task type best describes the request?",
+                    "criteria": {
+                        "chat": "explanation or general question",
+                        "code_gen": "write new code",
+                        "code_edit": "modify or refactor existing code",
+                        "debug": "diagnose an error or failing test",
+                        "review": "critique a diff or code",
+                        "agentic": "use tools or perform a workflow",
+                        "vision_ui": "understand UI screenshot",
+                        "vision_diagram": "understand architecture or chart",
+                        "vision_ocr": "read text in an image",
+                    },
+                },
+                "complexity": {
+                    "type": "choice",
+                    "instructions": "How complex is the request?",
+                    "criteria": {
+                        "trivial": "simple or direct",
+                        "normal": "moderate implementation",
+                        "hard": "hard debugging or deep reasoning",
+                    },
+                },
+            },
+        }
+
+    @staticmethod
+    def _parse_native(
+        payload: dict[str, Any],
+        model: str,
+    ) -> Decision | None:
+        result = payload.get("result")
+        if isinstance(result, dict):
+            payload = result
+        answers = payload.get("answers")
+        if not isinstance(answers, dict):
+            return None
+        task_answer = answers.get("task_type")
+        complexity_answer = answers.get("complexity")
+        if not isinstance(task_answer, dict) or not isinstance(complexity_answer, dict):
+            return None
+        task_type = task_answer.get("choice")
+        complexity = complexity_answer.get("choice")
+        if task_type not in {
+            "chat",
+            "code_gen",
+            "code_edit",
+            "debug",
+            "review",
+            "agentic",
+            "vision_ui",
+            "vision_diagram",
+            "vision_ocr",
+        }:
+            return None
+        if complexity not in {"trivial", "normal", "hard"}:
+            return None
+        try:
+            confidence = float(
+                task_answer.get(
+                    "confidence",
+                    0.0,
+                )
+            )
+        except (TypeError, ValueError):
+            confidence = 0.0
+        return Decision(
+            task_type=task_type,
+            complexity=complexity,
+            confidence=confidence,
+            source=model,
+        )
+
+    def _apply_overrides(
+        self,
+        features: RequestFeatures,
+        native: Decision,
+    ) -> Decision:
+        task_type = native.task_type
+        complexity = native.complexity
+        if features.has_images:
+            task_type = heuristic_decide(features, self.cfg.decision).task_type
+        elif features.has_tools or features.tool_choice_required:
+            task_type = "agentic"
+
+        if native.confidence < self.cfg.decision.confidence_threshold:
+            if complexity == "trivial":
+                complexity = "normal"
+            elif complexity == "normal":
+                complexity = "hard"
+
+        return Decision(
+            task_type=task_type,
+            complexity=complexity,
+            confidence=native.confidence,
+            source=native.source,
+        )
+
+    async def decide(self, features: RequestFeatures) -> Decision:
+        cached = await self._cache_get(features)
+        if cached is not None:
+            return cached
+
+        deadline_s = self.cfg.decision.timeout_ms / 1000
+        started = time.monotonic()
+        try:
+            async with asyncio.timeout(deadline_s):
+                for model in self.cfg.decision.chain:
+                    elapsed = time.monotonic() - started
+                    remaining = deadline_s - elapsed
+                    if remaining <= 0:
+                        break
+                    try:
+                        response = await self._http.post(
+                            "systemone",
+                            json=self._systemone_body(features, model),
+                            timeout=remaining,
+                        )
+                    except (httpx.HTTPError, TimeoutError):
+                        continue
+                    if response.status_code >= 400:
+                        continue
+                    try:
+                        payload = response.json()
+                    except (ValueError, json.JSONDecodeError):
+                        continue
+                    if not isinstance(payload, dict):
+                        continue
+                    native = self._parse_native(payload, model)
+                    if native is None:
+                        continue
+                    decision = self._apply_overrides(features, native)
+                    await self._cache_set(features, decision)
+                    return decision
+        except TimeoutError:
+            pass
+
+        return heuristic_decide(features, self.cfg.decision)
+
+
+DecisionClientImpl = SystemOneDecisionClient
 
 
 def heuristic_decide(f: RequestFeatures, decision_config: DecisionConfig | None = None) -> Decision:
