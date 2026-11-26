@@ -50,3 +50,30 @@ async def test_models_endpoint_lists_profiles(
 
             h = await c.get("/healthz")
             assert h.json()["catalog_size"] == 625
+
+
+async def test_lifespan_keeps_profiles_when_catalog_upstream_is_down(
+    cfg: GovernorConfig,
+) -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("9Router unavailable", request=request)
+
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.MockTransport(handler),
+    )
+
+    async with LifespanManager(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://gov") as client:
+            health = await client.get("/healthz")
+            models = await client.get("/v1/models")
+
+            assert health.status_code == 200
+            assert health.json()["catalog_size"] >= 625
+            assert [model["id"] for model in models.json()["data"]] == [
+                "coder",
+                "coder-high",
+                "vision",
+            ]

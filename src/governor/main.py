@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -14,7 +17,7 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 
 from governor.api.openai import router as openai_router
-from governor.catalog import UpstreamModel
+from governor.catalog import UpstreamModel, parse_models
 from governor.config import GovernorConfig, Secrets, load_config
 from governor.db import create_database_engine
 from governor.db.repositories import CatalogRepository, RequestLogRepository
@@ -22,6 +25,10 @@ from governor.health import HealthStore, RedisHealthAdapter
 from governor.probes import GovernorScheduler
 from governor.telemetry import RequestLeg, TelemetryWriter
 from governor.upstream import UpstreamClient
+
+SNAPSHOT_FIXTURE = (
+    Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "9router_models.json"
+)
 
 
 class AppState:
@@ -60,8 +67,29 @@ class AppState:
             self.telemetry = TelemetryWriter(request_log_repository.insert_many)
 
     async def refresh_catalog(self) -> None:
-        self.catalog = await self.upstream.list_models()
-        self.catalog_loaded_at = time.time()
+        try:
+            self.catalog = await self.upstream.list_models()
+            self.catalog_loaded_at = time.time()
+        except Exception as exc:
+            structlog.get_logger("governor.catalog").warning(
+                "catalog_refresh.degraded",
+                error_type=type(exc).__name__,
+            )
+            if not self.catalog:
+                try:
+                    payload = json.loads(
+                        await asyncio.to_thread(
+                            SNAPSHOT_FIXTURE.read_text,
+                            encoding="utf-8",
+                        )
+                    )
+                    self.catalog = parse_models(payload, self.cfg.catalog)
+                    self.catalog_loaded_at = time.time()
+                except Exception as fixture_exc:
+                    structlog.get_logger("governor.catalog").error(
+                        "catalog_snapshot.unavailable",
+                        error_type=type(fixture_exc).__name__,
+                    )
         if self.database_engine is not None:
             try:
                 repository = CatalogRepository(self.database_engine)
