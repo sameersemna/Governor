@@ -31,7 +31,11 @@ from governor.probes import GovernorScheduler
 from governor.router.decision import RedisDecisionAdapter, SystemOneDecisionClient
 from governor.router.scoring import ScoreBreakdown
 from governor.router.select import RedisPinStore
-from governor.telemetry import RequestLeg, TelemetryWriter
+from governor.telemetry import (
+    RedisClientRetryTracker,
+    RequestLeg,
+    TelemetryWriter,
+)
 from governor.upstream import UpstreamClient
 
 SNAPSHOT_FIXTURE = (
@@ -69,6 +73,11 @@ class AppState:
             redis,
             prefix=secrets.redis_prefix,
             ttl_s=cfg.routing.session_pin_ttl_s,
+        )
+        self.retry_tracker = RedisClientRetryTracker(
+            redis,
+            prefix=secrets.redis_prefix,
+            ttl_s=cfg.routing.client_retry_ttl_s,
         )
         self.observation_counts: dict[str, int] = {}
         self.decision_client = SystemOneDecisionClient(

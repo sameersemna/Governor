@@ -123,6 +123,7 @@ class RoutingConfig(BaseModel):
     session_key_chars: int = 16
     decision_prompt_chars: int = 2000
     verified_capability_bonus: float = 0.05
+    client_retry_ttl_s: int = 90
 
 
 class EvalsConfig(BaseModel):

@@ -184,7 +184,7 @@ class RequestLogRepository:
                         ok=leg.ok,
                         failure=leg.failure,
                         at=datetime.now(UTC),
-                        client_retry=False,
+                        client_retry=leg.client_retry,
                     )
                     for leg in legs
                 ]

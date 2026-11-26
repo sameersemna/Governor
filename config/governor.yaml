@@ -145,6 +145,7 @@ routing:
   session_key_chars: 16
   decision_prompt_chars: 2000
   verified_capability_bonus: 0.05
+  client_retry_ttl_s: 90
 
 evals:
   schedule_cron: "30 3 * * *"     # nightly, Europe/Berlin

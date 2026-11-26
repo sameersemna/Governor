@@ -80,6 +80,11 @@ decisions, a hard total `decision.timeout_ms` budget, confidence-based complexit
 promotion, and feature overrides (`has_tools`/`tool_choice` to agentic and images to
 vision task types).
 
+P2-T7 stores the last route ID for the same session and text hash at
+`gov:lastreq:{session_key}` for `routing.client_retry_ttl_s`. A repeated request within
+that window marks the upstream leg `client_retry=true`, which reduces its passive quality
+score as defined by the scoring formula.
+
 ## 4. Scoring
 
 All components ∈ [0, 1]. Recomputed every 60 s per (profile, task_type) into Redis sorted

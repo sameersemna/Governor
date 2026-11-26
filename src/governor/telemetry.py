@@ -14,9 +14,13 @@ governor_fallbacks_total{profile}, governor_model_state{model,state}.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from typing import Any
 
 from prometheus_client import Counter, Gauge, Histogram
 
@@ -52,6 +56,105 @@ class RequestLeg:
     stream: bool
     ok: bool
     failure: str | None = None
+    client_retry: bool = False
+
+
+class InMemoryClientRetryTracker:
+    def __init__(self, ttl_s: float = 90) -> None:
+        self.ttl_s = ttl_s
+        self._records: dict[str, tuple[str, str, float]] = {}
+
+    @staticmethod
+    def _digest(last_user_text: str) -> str:
+        return hashlib.sha256(last_user_text[:2000].encode("utf-8")).hexdigest()
+
+    def check(
+        self,
+        session_key: str,
+        last_user_text: str,
+        *,
+        now: float | None = None,
+    ) -> str | None:
+        current = time.time() if now is None else now
+        record = self._records.get(session_key)
+        if record is None:
+            return None
+        digest, route_id, expires_at = record
+        if expires_at <= current:
+            self._records.pop(session_key, None)
+            return None
+        if digest != self._digest(last_user_text):
+            return None
+        return route_id
+
+    def record(
+        self,
+        session_key: str,
+        last_user_text: str,
+        route_id: str,
+        *,
+        now: float | None = None,
+    ) -> None:
+        current = time.time() if now is None else now
+        self._records[session_key] = (
+            self._digest(last_user_text),
+            route_id,
+            current + self.ttl_s,
+        )
+
+
+class RedisClientRetryTracker:
+    def __init__(self, redis: Any, *, prefix: str = "gov", ttl_s: int = 90) -> None:
+        self.redis = redis
+        self.prefix = prefix.strip().strip(":")
+        self.ttl_s = ttl_s
+
+    def _key(self, session_key: str) -> str:
+        return f"{self.prefix}:lastreq:{session_key}"
+
+    @staticmethod
+    def _digest(last_user_text: str) -> str:
+        return hashlib.sha256(last_user_text[:2000].encode("utf-8")).hexdigest()
+
+    async def check(self, session_key: str, last_user_text: str) -> str | None:
+        try:
+            value = await self.redis.get(self._key(session_key))
+        except Exception:
+            return None
+        if value is None:
+            return None
+        if isinstance(value, bytes):
+            value = value.decode("utf-8")
+        try:
+            payload = json.loads(value)
+            digest = payload.get("digest")
+            route_id = payload.get("route_id")
+        except (TypeError, json.JSONDecodeError):
+            return None
+        if digest != self._digest(last_user_text) or not isinstance(route_id, str):
+            return None
+        return route_id
+
+    async def record(
+        self,
+        session_key: str,
+        last_user_text: str,
+        route_id: str,
+    ) -> None:
+        payload = json.dumps(
+            {
+                "digest": self._digest(last_user_text),
+                "route_id": route_id,
+            }
+        )
+        try:
+            await self.redis.set(
+                self._key(session_key),
+                payload,
+                ex=self.ttl_s,
+            )
+        except Exception:
+            return
 
 
 class TelemetryWriter:

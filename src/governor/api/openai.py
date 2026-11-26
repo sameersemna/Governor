@@ -81,6 +81,11 @@ async def chat_completions(
         "x-governor-effort": x_governor_effort or "",
     }
     features = extract(profile, body, headers)
+    previous_route = await state.retry_tracker.check(
+        features.session_key,
+        features.last_user_text,
+    )
+    client_retry = previous_route is not None
     await state.decision_client.decide(features)
     catalog: list[UpstreamModel] = state.catalog
     health_states = {model.id: await state.health_store.get(model.id) for model in catalog}
@@ -100,6 +105,11 @@ async def chat_completions(
     )
     route_id = str(uuid.uuid4())
     state.route_legs[route_id] = []
+    await state.retry_tracker.record(
+        features.session_key,
+        features.last_user_text,
+        route_id,
+    )
 
     if not route.primary:
         state.route_legs[route_id].append(
@@ -158,6 +168,7 @@ async def chat_completions(
                 stream=bool(upstream_body.get("stream")),
                 ok=False,
                 failure=result.error_code,
+                client_retry=client_retry,
             )
         )
         state.route_legs[route_id].append(
@@ -232,6 +243,7 @@ async def chat_completions(
                 pattern=route.pattern,
                 stream=True,
                 ok=True,
+                client_retry=client_retry,
             )
         )
         REQUESTS_TOTAL.labels(profile=profile, model=chosen, outcome="ok").inc()
@@ -272,6 +284,7 @@ async def chat_completions(
             pattern=route.pattern,
             stream=False,
             ok=True,
+            client_retry=client_retry,
         )
     )
     state.route_legs[route_id].append(
