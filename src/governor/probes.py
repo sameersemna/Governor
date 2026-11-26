@@ -12,5 +12,231 @@ capability   on discovery of a new model id, verify declared flags:
 Every probe writes a probe_results row and feeds health.on_success / on_failure.
 """
 
-# TODO(P1-T6): liveness probes + scheduler wiring
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+import httpx
+import structlog
+
+# APScheduler 3.11 does not ship py.typed; the public API is used without extensions.
+from apscheduler.schedulers.asyncio import AsyncIOScheduler  # type: ignore[import-untyped]
+
+from governor.config import HealthConfig
+from governor.errors import FailureClass, classify_status, retry_after_s
+from governor.health import HealthState, HealthStore, on_failure, on_success
+from governor.upstream import UpstreamClient
+
+log = structlog.get_logger("governor.probes")
+
+
+def liveness_should_skip(health: Any, *, now: float, interval_s: float) -> bool:
+    """Skip probing when real traffic proved the model healthy inside the interval."""
+    return bool(
+        health.state == HealthState.HEALTHY
+        and health.last_ok > 0
+        and now - health.last_ok < interval_s
+    )
+
+
+async def run_liveness_probe(
+    upstream: UpstreamClient,
+    store: HealthStore,
+    model_id: str,
+    health_config: HealthConfig,
+    *,
+    now: float,
+) -> Any:
+    """Run a one-output-token liveness probe and apply the health state machine."""
+    health = await store.get(model_id)
+    if liveness_should_skip(
+        health,
+        now=now,
+        interval_s=health_config.liveness_interval_s,
+    ):
+        return health
+
+    body = {
+        "model": model_id,
+        "messages": [{"role": "user", "content": "Reply with OK"}],
+        "max_tokens": 1,
+        "stream": False,
+    }
+    try:
+        response = await upstream.chat_completion(
+            body,
+            request_timeout=health_config.liveness_interval_s,
+        )
+    except httpx.TimeoutException:
+        health = on_failure(
+            health,
+            FailureClass.TIMEOUT,
+            now,
+            threshold=health_config.circuit.failure_threshold,
+            open_for_s=health_config.circuit.open_for_s,
+            cooldown_s=health_config.quota_cooldown_default_s,
+            dead_recheck_s=health_config.dead_recheck_s,
+        )
+        await store.set(health)
+        return health
+    except httpx.HTTPError:
+        health = on_failure(
+            health,
+            FailureClass.NETWORK,
+            now,
+            threshold=health_config.circuit.failure_threshold,
+            open_for_s=health_config.circuit.open_for_s,
+            cooldown_s=health_config.quota_cooldown_default_s,
+            dead_recheck_s=health_config.dead_recheck_s,
+        )
+        await store.set(health)
+        return health
+
+    if response.status_code >= 400:
+        failure = classify_status(response.status_code, response.text) or FailureClass.SERVER
+        cooldown_s = (
+            retry_after_s(dict(response.headers), health_config.quota_cooldown_default_s)
+            if failure == FailureClass.QUOTA
+            else health_config.quota_cooldown_default_s
+        )
+        health = on_failure(
+            health,
+            failure,
+            now,
+            threshold=health_config.circuit.failure_threshold,
+            open_for_s=health_config.circuit.open_for_s,
+            cooldown_s=cooldown_s,
+            dead_recheck_s=health_config.dead_recheck_s,
+        )
+        await store.set(health)
+        return health
+
+    try:
+        response.json()
+    except ValueError:
+        health = on_failure(
+            health,
+            FailureClass.PROTOCOL,
+            now,
+            threshold=health_config.circuit.failure_threshold,
+            open_for_s=health_config.circuit.open_for_s,
+            cooldown_s=health_config.quota_cooldown_default_s,
+            dead_recheck_s=health_config.dead_recheck_s,
+        )
+        await store.set(health)
+        return health
+
+    health = on_success(health, now)
+    await store.set(health)
+    return health
+
+
+async def run_sweep(
+    model_ids: list[str],
+    probe: Callable[[str], Awaitable[None]],
+    *,
+    concurrency: int,
+) -> None:
+    """Run bounded concurrent probes and isolate individual failures."""
+    semaphore = asyncio.Semaphore(max(1, concurrency))
+
+    async def one(model_id: str) -> None:
+        async with semaphore:
+            await probe(model_id)
+
+    await asyncio.gather(*(one(model_id) for model_id in model_ids), return_exceptions=True)
+
+
+async def safe_job(name: str, job: Callable[[], Awaitable[None]]) -> None:
+    """Catch a background job exception so it cannot stop the scheduler."""
+    try:
+        await job()
+    except Exception as exc:
+        log.warning("scheduler.job_failed", job=name, error_type=type(exc).__name__)
+
+
+class GovernorScheduler:
+    def __init__(self, state: Any, cfg: Any) -> None:
+        self.state = state
+        self.cfg = cfg
+        self.scheduler = AsyncIOScheduler(timezone="UTC")
+
+    def start(self) -> None:
+        self.scheduler.add_job(
+            safe_job,
+            "interval",
+            seconds=self.cfg.upstream.catalog_refresh_s,
+            id="catalog-refresh",
+            replace_existing=True,
+            args=("catalog.refresh", self._refresh_catalog),
+        )
+        self.scheduler.add_job(
+            safe_job,
+            "interval",
+            seconds=self.cfg.health.liveness_interval_s,
+            id="liveness-active",
+            replace_existing=True,
+            args=("liveness.active", self._liveness_active),
+        )
+        self.scheduler.add_job(
+            safe_job,
+            "interval",
+            seconds=self.cfg.health.full_sweep_interval_s,
+            id="liveness-sweep",
+            replace_existing=True,
+            args=("liveness.sweep", self._full_sweep),
+        )
+        self.scheduler.start()
+
+    async def shutdown(self) -> None:
+        if self.scheduler.running:
+            self.scheduler.shutdown(wait=False)
+
+    async def _refresh_catalog(self) -> None:
+        await self.state.refresh_catalog()
+
+    async def _liveness_active(self) -> None:
+        ids = [model.id for model in self.state.catalog if model.cls == "chat"][
+            : self.cfg.health.active_set_size
+        ]
+        now = time.time()
+
+        async def probe(model_id: str) -> None:
+            await run_liveness_probe(
+                self.state.upstream,
+                self.state.health_store,
+                model_id,
+                self.cfg.health,
+                now=now,
+            )
+
+        await run_sweep(
+            ids,
+            probe,
+            concurrency=self.cfg.health.sweep_concurrency,
+        )
+
+    async def _full_sweep(self) -> None:
+        ids = [model.id for model in self.state.catalog if model.cls == "chat"]
+        now = time.time()
+
+        async def probe(model_id: str) -> None:
+            await run_liveness_probe(
+                self.state.upstream,
+                self.state.health_store,
+                model_id,
+                self.cfg.health,
+                now=now,
+            )
+
+        await run_sweep(
+            ids,
+            probe,
+            concurrency=self.cfg.health.sweep_concurrency,
+        )
+
+
 # TODO(P2-T2): capability probes

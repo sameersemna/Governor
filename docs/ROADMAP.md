@@ -41,7 +41,7 @@ when individual upstream models are down.
   *Accept:* end-to-end tests through the app with fake upstream for stream and non-stream,
   tools passthrough (tool_call behaviour), headers present; telemetry writer test with a
   fake sink; Postgres-marked tests for repositories.
-- [ ] **P1-T6 Scheduler + liveness probes** — APScheduler in lifespan: catalog refresh,
+- [x] **P1-T6 Scheduler + liveness probes** — APScheduler in lifespan: catalog refresh,
   liveness of active set, daily staggered sweep; skip models with recent real successes.
   *Accept:* probe uses `max_tokens: 1`; respects `sweep_concurrency`; failures update
   health; scheduler survives a job raising.

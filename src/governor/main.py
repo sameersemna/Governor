@@ -19,6 +19,7 @@ from governor.config import GovernorConfig, Secrets, load_config
 from governor.db import create_database_engine
 from governor.db.repositories import CatalogRepository, RequestLogRepository
 from governor.health import HealthStore, RedisHealthAdapter
+from governor.probes import GovernorScheduler
 from governor.telemetry import RequestLeg, TelemetryWriter
 from governor.upstream import UpstreamClient
 
@@ -93,8 +94,10 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await state.refresh_catalog()
         await state.telemetry.start()
-        # TODO(P1-T6): start APScheduler catalog refresh, liveness probes, and sweeps
+        scheduler = GovernorScheduler(state, cfg)
+        scheduler.start()
         yield
+        await scheduler.shutdown()
         await state.telemetry.close()
         if state.database_engine is not None:
             await state.database_engine.dispose()
