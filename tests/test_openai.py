@@ -147,8 +147,7 @@ async def test_chat_completion_streaming_forwards_sse(
             transport=httpx.ASGITransport(app=app),
             base_url="http://governor",
         ) as client,
-    ):
-        async with client.stream(
+        client.stream(
             "POST",
             "/v1/chat/completions",
             json={
@@ -156,8 +155,9 @@ async def test_chat_completion_streaming_forwards_sse(
                 "messages": [{"role": "user", "content": "Hello"}],
                 "stream": True,
             },
-        ) as response:
-            body = await response.aread()
+        ) as response,
+    ):
+        body = await response.aread()
 
     assert response.status_code in {200, 503}
     if response.status_code == 200:

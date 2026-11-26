@@ -8,12 +8,18 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
+import structlog
 import uvicorn
 from fastapi import FastAPI
+from redis.asyncio import Redis
 
 from governor.api.openai import router as openai_router
 from governor.catalog import UpstreamModel
 from governor.config import GovernorConfig, Secrets, load_config
+from governor.db import create_database_engine
+from governor.db.repositories import CatalogRepository, RequestLogRepository
+from governor.health import HealthStore, RedisHealthAdapter
+from governor.telemetry import RequestLeg, TelemetryWriter
 from governor.upstream import UpstreamClient
 
 
@@ -31,10 +37,43 @@ class AppState:
         self.secrets = secrets
         self.catalog: list[UpstreamModel] = []
         self.catalog_loaded_at: float = 0.0
+        self.database_engine = (
+            create_database_engine(secrets.database_url) if secrets.database_url else None
+        )
+        redis = Redis.from_url(secrets.redis_url, decode_responses=True)
+        self.health_store = HealthStore(
+            redis=RedisHealthAdapter(redis),
+            prefix=secrets.redis_prefix,
+        )
+
+        request_log_repository = (
+            RequestLogRepository(self.database_engine) if self.database_engine is not None else None
+        )
+        if request_log_repository is None:
+
+            async def drop_sink(legs: list[RequestLeg]) -> None:
+                return None
+
+            self.telemetry = TelemetryWriter(drop_sink)
+        else:
+            self.telemetry = TelemetryWriter(request_log_repository.insert_many)
 
     async def refresh_catalog(self) -> None:
         self.catalog = await self.upstream.list_models()
         self.catalog_loaded_at = time.time()
+        if self.database_engine is not None:
+            try:
+                repository = CatalogRepository(self.database_engine)
+                await repository.sync_catalog(
+                    self.cfg.upstream.name,
+                    self.cfg.upstream.base_url,
+                    self.catalog,
+                )
+            except Exception as exc:
+                structlog.get_logger("governor.db").warning(
+                    "catalog_sync.degraded",
+                    error_type=type(exc).__name__,
+                )
 
 
 def create_app(
@@ -53,8 +92,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await state.refresh_catalog()
-        # TODO(P1-T6): start scheduler (catalog refresh, liveness probes, sweeps, evals)
+        await state.telemetry.start()
+        # TODO(P1-T6): start APScheduler catalog refresh, liveness probes, and sweeps
         yield
+        await state.telemetry.close()
+        if state.database_engine is not None:
+            await state.database_engine.dispose()
         await state.upstream.aclose()
 
     app = FastAPI(title="Governor", version="0.0.1", lifespan=lifespan)

@@ -13,6 +13,7 @@ from governor.catalog import UpstreamModel
 from governor.errors import classify_status
 from governor.router.features import extract
 from governor.router.select import select_route
+from governor.telemetry import RequestLeg
 from governor.upstream import UpstreamClient
 
 router = APIRouter()
@@ -140,6 +141,18 @@ async def chat_completions(
     if response.status_code >= 400:
         failure = classify_status(response.status_code, response.text)
         await response.aread()
+        await state.telemetry.enqueue(
+            RequestLeg(
+                route_id=route_id,
+                profile=profile,
+                model_id=chosen,
+                leg_role="primary",
+                pattern=route.pattern,
+                stream=bool(upstream_body.get("stream")),
+                ok=False,
+                failure=failure.value if failure else "upstream_failed",
+            )
+        )
         return JSONResponse(
             status_code=response.status_code,
             content=response.json()
@@ -165,6 +178,17 @@ async def chat_completions(
                 yield chunk
 
         rewritten = response.headers.copy()
+        await state.telemetry.enqueue(
+            RequestLeg(
+                route_id=route_id,
+                profile=profile,
+                model_id=chosen,
+                leg_role="primary",
+                pattern=route.pattern,
+                stream=True,
+                ok=True,
+            )
+        )
         return StreamingResponse(
             stream(),
             status_code=response.status_code,
@@ -181,6 +205,17 @@ async def chat_completions(
     payload = response.json()
     if cfg.server.rewrite_model_field and isinstance(payload, dict):
         payload["model"] = profile
+    await state.telemetry.enqueue(
+        RequestLeg(
+            route_id=route_id,
+            profile=profile,
+            model_id=chosen,
+            leg_role="primary",
+            pattern=route.pattern,
+            stream=False,
+            ok=True,
+        )
+    )
     return JSONResponse(
         status_code=response.status_code,
         content=payload,

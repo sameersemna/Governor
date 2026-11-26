@@ -28,13 +28,13 @@ when individual upstream models are down.
   *Accept:* on the real snapshot, `coder` never selects paid/non-chat/non-tools models;
   vision requests never pick non-vision; fallbacks prefer different providers; context
   overflow filters correctly; COOLDOWN models skipped.
-- [ ] **P1-T4 Single pattern: non-stream + stream with pre-first-byte fallback** —
+- [x] **P1-T4 Single pattern: non-stream + stream with pre-first-byte fallback** —
   `upstream.stream_chat_completion` with TTFT deadline; `patterns.single`.
   *Accept (fake upstream):* 429 on primary ⇒ fallback served, primary in COOLDOWN with
   Retry-After; slow primary beyond TTFT ⇒ fallback; garbage 200 ⇒ PROTOCOL ⇒ fallback;
   `cut_stream` after first byte ⇒ client gets truncated stream + error event, NO fallback;
   all models failing ⇒ 503 `no_candidates`/`upstream_failed` with details.
-- [ ] **P1-T5 OpenAI endpoint + persistence** — `api/openai.py` (`POST /v1/chat/completions`),
+- [x] **P1-T5 OpenAI endpoint + persistence** — `api/openai.py` (`POST /v1/chat/completions`),
   headers per API.md, model-field rewrite, optional client auth. Alembic setup with revision
   0001 from `migrations/0001_init.sql`; SQLAlchemy models; catalog diff → `models` table;
   telemetry writer (queue → batch insert).

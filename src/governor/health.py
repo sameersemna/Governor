@@ -161,6 +161,23 @@ class RedisProtocol(Protocol):
     async def ping(self) -> bool: ...
 
 
+class RedisHealthAdapter:
+    """Typed adapter around redis-py's broader overloads."""
+
+    def __init__(self, redis: Any) -> None:
+        self._redis = redis
+
+    async def hgetall(self, name: str) -> Mapping[str, str]:
+        value = await self._redis.hgetall(name)
+        return {str(key): str(item) for key, item in value.items()}
+
+    async def hset(self, name: str, mapping: Mapping[str, Any]) -> int:
+        return int(await self._redis.hset(name, mapping=dict(mapping)))
+
+    async def ping(self) -> bool:
+        return bool(await self._redis.ping())
+
+
 class HealthStore:
     """Store model health in Redis with an in-process fallback on Redis failures."""
 

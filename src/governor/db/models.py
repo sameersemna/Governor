@@ -1,0 +1,145 @@
+"""SQLAlchemy ORM models for Governor's durable PostgreSQL schema."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import TIMESTAMP, BigInteger, Boolean, Float, ForeignKey, Integer, Text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Upstream(Base):
+    __tablename__ = "upstreams"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    base_url: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
+class Model(Base):
+    __tablename__ = "models"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    upstream_id: Mapped[int] = mapped_column(ForeignKey("upstreams.id"), nullable=False)
+    owned_by: Mapped[str] = mapped_column(Text, nullable=False)
+    provider: Mapped[str] = mapped_column(Text, nullable=False)
+    family: Mapped[str] = mapped_column(Text, nullable=False)
+    cls: Mapped[str] = mapped_column(Text, nullable=False)
+    tier: Mapped[str] = mapped_column(Text, nullable=False)
+    context_window: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_output: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    declared_caps: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    thinking_levels: Mapped[list[str] | None] = mapped_column(ARRAY(Text), nullable=True)
+    verified_tools: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    verified_vision: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    verified_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    excluded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    excluded_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    removed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+
+
+class ProbeResult(Base):
+    __tablename__ = "probe_results"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    model_id: Mapped[str] = mapped_column(ForeignKey("models.id"), nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    failure: Mapped[str | None] = mapped_column(Text, nullable=True)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ttft_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
+class HealthEvent(Base):
+    __tablename__ = "health_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    model_id: Mapped[str] = mapped_column(ForeignKey("models.id"), nullable=False)
+    from_state: Mapped[str] = mapped_column(Text, nullable=False)
+    to_state: Mapped[str] = mapped_column(Text, nullable=False)
+    failure: Mapped[str | None] = mapped_column(Text, nullable=True)
+    until: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
+class RequestLog(Base):
+    __tablename__ = "request_log"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    route_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    profile: Mapped[str] = mapped_column(Text, nullable=False)
+    model_id: Mapped[str] = mapped_column(Text, nullable=False)
+    leg_role: Mapped[str] = mapped_column(Text, nullable=False)
+    task_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    complexity: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decision_source: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pattern: Mapped[str] = mapped_column(Text, nullable=False)
+    session_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    stream: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    failure: Mapped[str | None] = mapped_column(Text, nullable=True)
+    http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ttft_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    finish_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tool_json_valid: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    truncated: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    client_retry: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
+class EvalRun(Base):
+    __tablename__ = "eval_runs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    suite_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class EvalResult(Base):
+    __tablename__ = "eval_results"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("eval_runs.id"), nullable=False)
+    model_id: Mapped[str] = mapped_column(ForeignKey("models.id"), nullable=False)
+    task_id: Mapped[str] = mapped_column(Text, nullable=False)
+    profile: Mapped[str] = mapped_column(Text, nullable=False)
+    task_type: Mapped[str] = mapped_column(Text, nullable=False)
+    passed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    ttft_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
+class ScoreSnapshot(Base):
+    __tablename__ = "score_snapshots"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    profile: Mapped[str] = mapped_column(Text, nullable=False)
+    task_type: Mapped[str] = mapped_column(Text, nullable=False)
+    model_id: Mapped[str] = mapped_column(Text, nullable=False)
+    quality: Mapped[float] = mapped_column(Float, nullable=False)
+    reliability: Mapped[float] = mapped_column(Float, nullable=False)
+    latency: Mapped[float] = mapped_column(Float, nullable=False)
+    cost: Mapped[float] = mapped_column(Float, nullable=False)
+    total: Mapped[float] = mapped_column(Float, nullable=False)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)

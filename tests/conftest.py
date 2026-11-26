@@ -16,12 +16,15 @@ FIXTURES = ROOT / "tests" / "fixtures"
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if os.environ.get("GOVERNOR_LIVE_TESTS") == "1":
-        return
-    skip = pytest.mark.skip(reason="live test; set GOVERNOR_LIVE_TESTS=1")
+    live_skip = pytest.mark.skip(reason="live test; set GOVERNOR_LIVE_TESTS=1")
+    postgres_skip = pytest.mark.skip(
+        reason="Postgres test; set GOVERNOR_TEST_DATABASE_URL",
+    )
     for item in items:
-        if "live" in item.keywords:
-            item.add_marker(skip)
+        if "live" in item.keywords and os.environ.get("GOVERNOR_LIVE_TESTS") != "1":
+            item.add_marker(live_skip)
+        if "postgres" in item.keywords and not os.environ.get("GOVERNOR_TEST_DATABASE_URL"):
+            item.add_marker(postgres_skip)
 
 
 @pytest.fixture(scope="session")
