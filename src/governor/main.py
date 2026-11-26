@@ -16,6 +16,7 @@ import uvicorn
 from fastapi import FastAPI
 from redis.asyncio import Redis
 
+from governor.api.admin import router as admin_router
 from governor.api.openai import router as openai_router
 from governor.catalog import UpstreamModel, parse_models
 from governor.config import GovernorConfig, Secrets, load_config
@@ -52,6 +53,8 @@ class AppState:
         self.secrets = secrets
         self.catalog: list[UpstreamModel] = []
         self.catalog_loaded_at: float = 0.0
+        self.excluded_models: set[str] = set()
+        self.route_legs: dict[str, list[dict[str, Any]]] = {}
         self.database_engine = (
             create_database_engine(secrets.database_url) if secrets.database_url else None
         )
@@ -179,6 +182,7 @@ def create_app(
         }
 
     app.include_router(openai_router, prefix="/v1")
+    app.include_router(admin_router)
     # TODO(P2-T5): include governor.api.admin router (/governor/*) and /metrics
     return app
 

@@ -18,6 +18,29 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 
+from prometheus_client import Counter, Gauge, Histogram
+
+REQUESTS_TOTAL = Counter(
+    "governor_requests_total",
+    "Governor chat-completion requests",
+    ["profile", "model", "outcome"],
+)
+TTFT_SECONDS = Histogram(
+    "governor_ttft_seconds",
+    "Governor upstream time to first byte",
+    ["model"],
+)
+FALLBACKS_TOTAL = Counter(
+    "governor_fallbacks_total",
+    "Governor upstream fallback count",
+    ["profile"],
+)
+MODEL_STATE = Gauge(
+    "governor_model_state",
+    "Governor model health state",
+    ["model", "state"],
+)
+
 
 @dataclass(frozen=True)
 class RequestLeg:

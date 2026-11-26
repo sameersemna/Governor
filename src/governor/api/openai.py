@@ -13,7 +13,11 @@ from governor.catalog import UpstreamModel
 from governor.router.features import extract
 from governor.router.patterns import single
 from governor.router.select import select_route
-from governor.telemetry import RequestLeg
+from governor.telemetry import (
+    FALLBACKS_TOTAL,
+    REQUESTS_TOTAL,
+    RequestLeg,
+)
 from governor.upstream import UpstreamClient
 
 router = APIRouter()
@@ -89,8 +93,18 @@ async def chat_completions(
         now=now,
     )
     route_id = str(uuid.uuid4())
+    state.route_legs[route_id] = []
 
     if not route.primary:
+        state.route_legs[route_id].append(
+            {
+                "leg_role": "primary",
+                "model_id": "",
+                "status": "no_candidates",
+                "ok": False,
+            }
+        )
+        REQUESTS_TOTAL.labels(profile=profile, model="", outcome="no_candidates").inc()
         return JSONResponse(
             status_code=503,
             content={
@@ -140,6 +154,22 @@ async def chat_completions(
                 failure=result.error_code,
             )
         )
+        state.route_legs[route_id].append(
+            {
+                "leg_role": "primary",
+                "model_id": primary,
+                "status": "upstream_failed",
+                "ok": False,
+            }
+        )
+        REQUESTS_TOTAL.labels(
+            profile=profile,
+            model=primary,
+            outcome="upstream_failed",
+        ).inc()
+        FALLBACKS_TOTAL.labels(profile=profile).inc(
+            len([item for item in fallbacks if item in result.failures])
+        )
         return JSONResponse(
             status_code=503,
             content={
@@ -167,6 +197,14 @@ async def chat_completions(
 
     if upstream_body.get("stream") is True:
         chunks = result.chunks
+        state.route_legs[route_id].append(
+            {
+                "leg_role": "primary",
+                "model_id": chosen,
+                "status": "ok",
+                "ok": True,
+            }
+        )
 
         async def stream() -> Any:
             for chunk in chunks:
@@ -188,6 +226,9 @@ async def chat_completions(
                 ok=True,
             )
         )
+        REQUESTS_TOTAL.labels(profile=profile, model=chosen, outcome="ok").inc()
+        if fallback_count:
+            FALLBACKS_TOTAL.labels(profile=profile).inc(fallback_count)
         return StreamingResponse(
             stream(),
             status_code=200,
@@ -225,6 +266,17 @@ async def chat_completions(
             ok=True,
         )
     )
+    state.route_legs[route_id].append(
+        {
+            "leg_role": "primary",
+            "model_id": chosen,
+            "status": "ok",
+            "ok": True,
+        }
+    )
+    REQUESTS_TOTAL.labels(profile=profile, model=chosen, outcome="ok").inc()
+    if fallback_count:
+        FALLBACKS_TOTAL.labels(profile=profile).inc(fallback_count)
     return JSONResponse(
         status_code=result.response.status_code,
         content=payload,

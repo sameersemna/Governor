@@ -1,0 +1,77 @@
+"""P2-T5 admin API and Prometheus metrics tests."""
+
+from __future__ import annotations
+
+import httpx
+from asgi_lifespan import LifespanManager
+
+from governor.config import GovernorConfig, Secrets
+from governor.main import create_app
+from tests.fakes.fake_upstream import FakeUpstream
+
+
+async def test_admin_ranked_models_upstream_routes_and_metrics(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        ranked = await client.get(
+            "/governor/models",
+            params={"profile": "coder", "task_type": "debug"},
+        )
+        upstream = await client.get("/governor/upstream")
+        metrics = await client.get("/metrics")
+        missing_route = await client.get("/governor/routes/not-found")
+
+    assert ranked.status_code == 200
+    assert isinstance(ranked.json(), list)
+    assert upstream.status_code == 200
+    assert upstream.json()["catalog_size"] == 625
+    assert metrics.status_code == 200
+    assert "governor_requests_total" in metrics.text
+    assert missing_route.status_code == 404
+
+
+async def test_admin_model_detail_ban_and_unban(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    model_id = "ps/laguna-s-2.1"
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        detail = await client.get(f"/governor/models/{model_id}")
+        banned = await client.post(
+            f"/governor/models/{model_id}/ban",
+            json={"reason": "test"},
+        )
+        unbanned = await client.post(f"/governor/models/{model_id}/unban")
+
+    assert detail.status_code == 200
+    assert detail.json()["id"] == model_id
+    assert banned.status_code == 200
+    assert banned.json()["excluded"] is True
+    assert unbanned.status_code == 200
+    assert unbanned.json()["excluded"] is False

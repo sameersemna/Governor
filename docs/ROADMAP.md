@@ -64,7 +64,7 @@ when individual upstream models are down.
   heuristic fallback; feature overrides.
   *Accept:* timeouts never delay routing more than `decision.timeout_ms`; cache hit path
   makes zero upstream calls.
-- [ ] **P2-T5 Admin API + Prometheus metrics** per API.md.
+- [x] **P2-T5 Admin API + Prometheus metrics** per API.md.
 - [ ] **P2-T6 Session pinning + exploration** per ROUTING.md §4.3.
 - [ ] **P2-T7 Client-retry detection** → `request_log.client_retry`, used in Q.
 
