@@ -1,0 +1,101 @@
+# Roadmap
+
+Work one task at a time, in order. Each task: tests first, `make check` green, docs updated,
+checkbox ticked. IDs are referenced from `TODO(Px-Ty)` comments in the code.
+
+## Phase 0 — Foundation (done in the scaffold)
+
+- [x] **P0-T1** Repo scaffold, config schema, `make check`, CI, Copilot harness
+- [x] **P0-T2** Catalog parse/classify against the real 625-model snapshot (`catalog.py`, 30 tests)
+- [x] **P0-T3** Failure classification (`errors.py`) + fake upstream + `/v1/models`, `/healthz`
+
+## Phase 1 — Working proxy with health-aware fallback (v0.1)
+
+Goal: point Copilot/Kilo at `http://zidan:20140/v1` model `coder` and it just works, even
+when individual upstream models are down.
+
+- [ ] **P1-T1 Request features + heuristic decision** — implement `router/features.extract`
+  and `router/decision.heuristic_decide`.
+  *Accept:* tests for image detection (both `image_url` and `input_image` parts), tools,
+  token estimate, session key stability (same system+first user msg ⇒ same key), and ≥ 10
+  heuristic cases covering every TaskType.
+- [ ] **P1-T2 Health state machine** — implement `health.on_success/on_failure/is_routable`
+  exactly per ROUTING.md §5, plus `HealthStore` (Redis hash per model, in-memory fallback).
+  *Accept:* one test per table row; fakeredis store round-trip; Redis-down fallback test.
+- [ ] **P1-T3 Selection with static priors** — `router/select.select_route` using catalog +
+  `candidates_for` + request-feature filter + health + config priors (scores = priors only
+  for now) + provider-diverse fallbacks. Add per-request timeout support in `upstream.py`.
+  *Accept:* on the real snapshot, `coder` never selects paid/non-chat/non-tools models;
+  vision requests never pick non-vision; fallbacks prefer different providers; context
+  overflow filters correctly; COOLDOWN models skipped.
+- [ ] **P1-T4 Single pattern: non-stream + stream with pre-first-byte fallback** —
+  `upstream.stream_chat_completion` with TTFT deadline; `patterns.single`.
+  *Accept (fake upstream):* 429 on primary ⇒ fallback served, primary in COOLDOWN with
+  Retry-After; slow primary beyond TTFT ⇒ fallback; garbage 200 ⇒ PROTOCOL ⇒ fallback;
+  `cut_stream` after first byte ⇒ client gets truncated stream + error event, NO fallback;
+  all models failing ⇒ 503 `no_candidates`/`upstream_failed` with details.
+- [ ] **P1-T5 OpenAI endpoint + persistence** — `api/openai.py` (`POST /v1/chat/completions`),
+  headers per API.md, model-field rewrite, optional client auth. Alembic setup with revision
+  0001 from `migrations/0001_init.sql`; SQLAlchemy models; catalog diff → `models` table;
+  telemetry writer (queue → batch insert).
+  *Accept:* end-to-end tests through the app with fake upstream for stream and non-stream,
+  tools passthrough (tool_call behaviour), headers present; telemetry writer test with a
+  fake sink; Postgres-marked tests for repositories.
+- [ ] **P1-T6 Scheduler + liveness probes** — APScheduler in lifespan: catalog refresh,
+  liveness of active set, daily staggered sweep; skip models with recent real successes.
+  *Accept:* probe uses `max_tokens: 1`; respects `sweep_concurrency`; failures update
+  health; scheduler survives a job raising.
+- [ ] **P1-T7 Deploy** — Dockerfile/compose verified on zidan, `docs/OPERATIONS.md` updated
+  with real commands; smoke test script `scripts/smoke.sh` (models, non-stream, stream,
+  vision with `evals/assets/gov42.png`).
+
+## Phase 2 — Measured ranking + decision models (v0.2)
+
+- [ ] **P2-T1 Verify decision-model wire format** — run `scripts/probe_decision_model.py`
+  against each model in `decision.chain`; document results in ROUTING.md §3. No code beyond
+  script fixes.
+- [ ] **P2-T2 Capability probes** — tools (forced function call, JSON parses) and vision
+  (`gov42.png` ⇒ "42"); store `verified_*`; selection prefers verified over declared.
+- [ ] **P2-T3 Scoring** — `router/scoring.compute_scores` per ROUTING.md §4 from
+  request_log + probe_results + priors; job every 60 s → Redis zsets; snapshots.
+  *Accept:* pure-function tests with synthetic histories (a fast flaky model loses to a
+  slower reliable one under coder weights; priors dominate with no data; decay works).
+- [ ] **P2-T4 DecisionClient** — chain with total timeout, Redis cache, confidence handling,
+  heuristic fallback; feature overrides.
+  *Accept:* timeouts never delay routing more than `decision.timeout_ms`; cache hit path
+  makes zero upstream calls.
+- [ ] **P2-T5 Admin API + Prometheus metrics** per API.md.
+- [ ] **P2-T6 Session pinning + exploration** per ROUTING.md §4.3.
+- [ ] **P2-T7 Client-retry detection** → `request_log.client_retry`, used in Q.
+
+## Phase 3 — Evals and multi-model patterns (v0.3)
+
+- [ ] **P3-T1 Eval runner** — load `evals/tasks/*.yaml`, sandboxed pytest grader
+  (subprocess, `python -I`, temp dir, timeout, no network), contains/regex/tool_call
+  graders; CLI `governor-eval`; nightly job on top-K; writes eval_runs/eval_results.
+- [ ] **P3-T2 Cascade pattern** for `coder-high` per ROUTING.md §7.
+- [ ] **P3-T3 Critique pattern** for review tasks on `coder-high`.
+- [ ] **P3-T4 Status page** — `/governor/ui`: single HTML page (no build step) showing
+  ranking per profile, health states, recent failures, upstream status.
+- [ ] **P3-T5 Grow eval suite** to ≥ 8 coder, ≥ 4 coder-high, ≥ 4 vision tasks.
+
+## Later / ideas
+
+- `/v1/responses` and Anthropic `/v1/messages` front-ends (Claude Code direct)
+- Real per-model prices → true cost score and a daily paid-spend budget cap
+- Embedding-based kNN router trained on own request_log + eval outcomes
+- Multiple upstreams (9Router + direct Ollama on the GB10) with per-upstream health
+- Self-host Arch-Router-1.5B as an extra local decision model (watch GB10 GPU temp/load)
+
+## Open questions
+
+Copilot: do not guess these — leave `TODO(question):` and continue.
+
+1. **Which provider prefixes cost real money?** Config assumes only `cl` is paid. Are `kc`,
+   `cu`, `kimchi`, `oc`, `mmf`, `agnes` free/subscription?
+2. **Paid fallback for `coder`:** if no free model is healthy, may `coder` use paid models,
+   or return 503?
+3. **Auth:** keep Governor open on the LAN like Headroom, or require `GOVERNOR_API_KEYS`?
+4. **Port:** 20140 OK on zidan?
+5. **Combos as last resort:** should 9Router `free-*` combos be allowed as the final fallback
+   when every concrete candidate is unhealthy? (Default: no, ADR-0004.)

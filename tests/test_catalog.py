@@ -1,0 +1,93 @@
+"""Catalog classification against the real 9Router snapshot (625 models, 2026-11-26)."""
+
+from __future__ import annotations
+
+from collections import Counter
+
+import pytest
+
+from governor.catalog import UpstreamModel, candidates_for, family_of, prior_for
+from governor.config import GovernorConfig
+
+
+def by_id(catalog: list[UpstreamModel]) -> dict[str, UpstreamModel]:
+    return {m.id: m for m in catalog}
+
+
+def test_snapshot_size(catalog: list[UpstreamModel]) -> None:
+    assert len(catalog) == 625
+
+
+@pytest.mark.parametrize(
+    ("model_id", "expected"),
+    [
+        ("free-kimi", "combo"),
+        ("cl/openai/gpt-6.2-sol:batch", "batch"),
+        ("cl/~anthropic/claude-opus-latest", "alias"),
+        ("cl/@preset/cline-astra-opus10-20261114-azure-r1", "preset"),
+        ("oc/jev-1.13-free", "decision"),
+        ("openrouter/typesafe/jev-1.13", "decision"),
+        ("ollama/clef-flash", "decision"),
+        ("cf/@cf/cloudflare/clef-flash", "decision"),
+        ("cl/typesafe/jev-router", "router"),
+        ("kimchi/auto", "router"),
+        ("cu/default", "router"),
+        ("kgw/kilo-auto/free", "router"),
+        ("cl/openrouter/fusion", "router"),
+        ("nvidia/meta/llama-guard-4-12b", "special"),
+        ("nvidia/parakeet-ctc-1.1b-asr", "special"),
+        ("cl/openai/gpt-5-image", "special"),
+        ("cl/perplexity/sonar-pro", "special"),
+        ("cl/anthropic/claude-opus-5.5", "chat"),
+        ("gemini/gemini-3.8-flash", "chat"),
+        ("ps/laguna-s-2.1", "chat"),
+        ("cl/qwen/qwen3-coder", "chat"),
+    ],
+)
+def test_classification(catalog: list[UpstreamModel], model_id: str, expected: str) -> None:
+    assert by_id(catalog)[model_id].cls == expected
+
+
+def test_class_counts(catalog: list[UpstreamModel]) -> None:
+    counts = Counter(m.cls for m in catalog)
+    assert counts["decision"] == 6
+    assert counts["combo"] == 14
+    assert counts["batch"] == 75
+    assert counts["chat"] > 400
+
+
+def test_tiers(catalog: list[UpstreamModel]) -> None:
+    ids = by_id(catalog)
+    assert ids["cl/anthropic/claude-opus-5.5"].tier == "paid"
+    assert ids["cl/cohere/north-mini-code:free"].tier == "free"
+    assert ids["gemini/gemini-3.8-flash"].tier == "free"
+
+
+@pytest.mark.parametrize(
+    ("model_id", "family"),
+    [
+        ("openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", "nemotron-3-ultra-550b-a55b"),
+        ("nvidia/nvidia/nemotron-3-ultra-550b-a55b", "nemotron-3-ultra-550b-a55b"),
+        ("ollama/nemotron-3-super:cloud", "nemotron-3-super"),
+        ("oc/muse-spark-1.3-contributor-free", "muse-spark-1.3"),
+    ],
+)
+def test_family(model_id: str, family: str) -> None:
+    assert family_of(model_id) == family
+
+
+def test_profile_candidates(cfg: GovernorConfig, catalog: list[UpstreamModel]) -> None:
+    coder = candidates_for(catalog, cfg.profiles["coder"])
+    vision = candidates_for(catalog, cfg.profiles["vision"])
+    high = candidates_for(catalog, cfg.profiles["coder-high"])
+    assert coder and vision and high
+    assert all(m.capabilities.tools and m.tier == "free" for m in coder)
+    assert all(m.capabilities.vision for m in vision)
+    assert any(m.tier == "paid" for m in high)
+    assert all(m.cls == "chat" for m in coder + vision + high)
+
+
+def test_priors_most_specific_wins(cfg: GovernorConfig) -> None:
+    pri = cfg.priors["coder"]
+    assert prior_for("cl/anthropic/claude-opus-5.5", pri) == 0.95
+    assert prior_for("some/unknown-model", pri) == 0.5

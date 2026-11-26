@@ -1,0 +1,142 @@
+"""Upstream model catalog: parse 9Router's /v1/models and classify every entry.
+
+9Router returns rich ``capabilities`` per model (vision, tools, reasoning, context window,
+thinking levels...). Governor treats these as *declared* capabilities; probes later mark
+them *verified* (see ``governor.probes``).
+
+This module is pure (no I/O) so it is trivially testable against
+``tests/fixtures/9router_models.json``.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+from collections.abc import Iterable
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from governor.config import CatalogConfig, ModelClass, ProfileConfig
+
+Tier = Literal["free", "paid"]
+
+
+class DeclaredCapabilities(BaseModel):
+    model_config = {"extra": "allow", "populate_by_name": True}
+
+    vision: bool = False
+    tools: bool = False
+    reasoning: bool = False
+    pdf: bool = False
+    search: bool = False
+    context_window: int = Field(0, alias="contextWindow")
+    max_output: int = Field(0, alias="maxOutput")
+    thinking_format: str | None = Field(None, alias="thinkingFormat")
+
+
+class UpstreamModel(BaseModel):
+    """One entry from the upstream /v1/models, plus Governor's classification."""
+
+    id: str
+    owned_by: str = ""
+    capabilities: DeclaredCapabilities = Field(default_factory=DeclaredCapabilities)
+    context_length: int = 0
+    max_completion_tokens: int = 0
+    thinking_levels: list[str] | None = None
+
+    # derived
+    cls: ModelClass = "chat"
+    tier: Tier = "free"
+    provider: str = ""
+    family: str = ""
+
+    @property
+    def context(self) -> int:
+        return self.context_length or self.capabilities.context_window
+
+    def supports_effort(self, effort: str) -> bool:
+        return bool(self.thinking_levels) and effort in (self.thinking_levels or [])
+
+
+_SUFFIX_RE = re.compile(r"(:free|-free|:cloud|-cloud|:batch|-contributor-free|-contributor)$")
+
+
+def provider_of(model_id: str) -> str:
+    return model_id.split("/", 1)[0] if "/" in model_id else ""
+
+
+def family_of(model_id: str) -> str:
+    """Canonical model family, used to spot the *same* model offered by several providers.
+
+    ``openrouter/nvidia/nemotron-3-ultra-550b-a55b:free`` and
+    ``nvidia/nvidia/nemotron-3-ultra-550b-a55b`` -> ``nemotron-3-ultra-550b-a55b``.
+    Providers add the same model under different vendor paths, so the family is the last
+    path segment with provider-specific suffixes removed.
+    """
+    last = model_id.rsplit("/", 1)[-1].lower()
+    prev = None
+    while prev != last:
+        prev = last
+        last = _SUFFIX_RE.sub("", last)
+    return last
+
+
+def classify(raw: dict[str, Any], cfg: CatalogConfig) -> ModelClass:
+    mid = str(raw.get("id", ""))
+    owned = str(raw.get("owned_by", ""))
+    for rule in cfg.rules:
+        if rule.owned_by is not None and rule.owned_by != owned:
+            continue
+        if rule.id_regex is not None and not re.search(rule.id_regex, mid):
+            continue
+        return rule.cls
+    return "chat"
+
+
+def tier_of(model_id: str, cfg: CatalogConfig) -> Tier:
+    if any(model_id.endswith(s) for s in cfg.free_suffixes):
+        return "free"
+    if provider_of(model_id) in cfg.tiers.paid_prefixes:
+        return "paid"
+    return cfg.tiers.default
+
+
+def parse_models(payload: dict[str, Any], cfg: CatalogConfig) -> list[UpstreamModel]:
+    out: list[UpstreamModel] = []
+    for raw in payload.get("data", []):
+        m = UpstreamModel.model_validate(raw)
+        m.cls = classify(raw, cfg)
+        m.tier = tier_of(m.id, cfg)
+        m.provider = provider_of(m.id) or m.owned_by
+        m.family = family_of(m.id)
+        out.append(m)
+    return out
+
+
+def candidates_for(models: Iterable[UpstreamModel], profile: ProfileConfig) -> list[UpstreamModel]:
+    """Static (capability/tier) filter. Health and request-specific filters come later."""
+    req = profile.requires
+    res = []
+    for m in models:
+        if m.cls != "chat":
+            continue
+        if not profile.allow_paid and m.tier == "paid":
+            continue
+        if req.tools and not m.capabilities.tools:
+            continue
+        if req.vision and not m.capabilities.vision:
+            continue
+        if m.context < req.min_context:
+            continue
+        res.append(m)
+    return res
+
+
+def prior_for(model_id: str, priors: dict[str, float]) -> float:
+    """Most specific matching glob wins (longest pattern); '*' is the fallback."""
+    best: tuple[int, float] | None = None
+    for pattern, value in priors.items():
+        if fnmatch.fnmatch(model_id, pattern) and (best is None or len(pattern) > best[0]):
+            best = (len(pattern), value)
+    return best[1] if best else 0.5

@@ -1,0 +1,14 @@
+# Runs on zidan next to 9Router. Postgres and Redis are the existing ones on latitude.
+services:
+  governor:
+    build: .
+    container_name: governor
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "20140:20140"
+    volumes:
+      - ./config:/app/config:ro
+    extra_hosts:
+      # 9Router runs on the host (zidan); reach it from the container
+      - "zidan:host-gateway"

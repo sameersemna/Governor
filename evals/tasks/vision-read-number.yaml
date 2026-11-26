@@ -1,0 +1,8 @@
+id: vision-read-number
+profile: vision
+task_type: vision_ocr
+image: assets/gov42.png
+prompt: What number is written in this image? Answer with the number only.
+grader:
+  kind: regex
+  patterns: ['^\s*42\s*\.?\s*$']

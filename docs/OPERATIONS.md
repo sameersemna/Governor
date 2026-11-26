@@ -1,0 +1,42 @@
+# Operations
+
+> P1-T7 replaces the placeholders here with verified commands.
+
+## One-time setup (latitude)
+
+```bash
+# Postgres
+sudo -u postgres psql -c "CREATE ROLE governor LOGIN PASSWORD '<pw>';"
+sudo -u postgres psql -c "CREATE DATABASE governor OWNER governor;"
+# Redis: Governor uses DB index 3; no setup needed
+```
+
+Make sure zidan can reach latitude:5432 and :6379 (ufw/pg_hba.conf).
+
+## Deploy (zidan)
+
+```bash
+git clone <repo> ~/governor && cd ~/governor
+cp .env.example .env && $EDITOR .env      # upstream key, DSNs
+docker compose up -d --build
+uv run alembic upgrade head               # after P1-T5
+curl -s http://zidan:20140/v1/models | jq
+```
+
+## Point clients at it
+
+- Base URL `http://zidan:20140/v1`, model `coder` / `coder-high` / `vision`
+- Kilo Code / Cline: OpenAI-compatible provider
+- GitHub Copilot (VS Code): add as a custom OpenAI-compatible model provider ("Bring your
+  own model")
+
+## Day-to-day
+
+| Need | Command |
+|---|---|
+| Why did it pick X? | `curl zidan:20140/governor/routes/<x-governor-route-id>` |
+| Current ranking | `curl 'zidan:20140/governor/models?profile=coder' \| jq` |
+| Ban a bad model | `curl -XPOST zidan:20140/governor/models/<id>/ban -d '{"reason":"..."}'` |
+| Force a probe | `curl -XPOST zidan:20140/governor/probe/<id>?full=1` |
+| Refresh test snapshot | `make snapshot` (then fix pinned counts in test_catalog.py) |
+| Logs | `docker logs -f governor` |

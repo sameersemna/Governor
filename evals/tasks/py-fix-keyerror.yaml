@@ -1,0 +1,24 @@
+id: py-fix-keyerror
+profile: coder
+task_type: debug
+prompt: |
+  This function crashes with KeyError when a user has no "roles" key.
+  Fix it so missing roles are treated as an empty list. Return the full fixed function
+  in a single ```python block and nothing else.
+
+  ```python
+  def is_admin(user: dict) -> bool:
+      return "admin" in user["roles"]
+  ```
+grader:
+  kind: pytest
+  tests: |
+    from solution import is_admin
+    def test_admin():
+        assert is_admin({"roles": ["admin", "dev"]}) is True
+    def test_not_admin():
+        assert is_admin({"roles": ["dev"]}) is False
+    def test_missing_roles():
+        assert is_admin({}) is False
+    def test_none_roles():
+        assert is_admin({"roles": None}) is False

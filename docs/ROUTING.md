@@ -1,0 +1,139 @@
+# Routing, ranking and health
+
+## 1. Profiles
+
+| Profile | Use | Hard requirements | Pattern | Paid models |
+|---|---|---|---|---|
+| `coder` | Everyday coding, agent tool loops | tools | single | no |
+| `coder-high` | Hard tasks, deep reasoning | tools, ctx ≥ 128k | cascade (critique for reviews) | yes |
+| `vision` | Screenshots, UI, diagrams, OCR | vision | single | no |
+
+Clients may also pass `reasoning_effort` (or header `x-governor-effort`); Governor forwards
+it only to models whose `thinking_levels` include that value, otherwise the profile default
+(`profiles.*.reasoning_effort`) or nothing.
+
+## 2. Candidate filtering (hard, per request)
+
+A model is a candidate only if **all** hold:
+
+1. catalog `cls == "chat"` and not `excluded`
+2. tier allowed by profile (`allow_paid`)
+3. profile requirements: tools / vision / min_context, using *verified* capability when
+   known, else *declared*
+4. request features: images ⇒ vision; tools ⇒ tools;
+   `est_prompt_tokens * context_safety_margin + max_tokens ≤ context_window`
+5. health state is routable at `now` (§5)
+
+If the filter leaves nothing: relax step 2 for `coder` only if
+`TODO(question): allow paid fallback?` is answered yes; otherwise return 503 with a clear
+error listing why (no healthy vision model, etc.).
+
+## 3. Decision model (System One)
+
+Questions asked per request (cached by `sha256(profile + last_user_text[:2000])` for
+`decision.cache_ttl_s`):
+
+| Question | Options |
+|---|---|
+| `task_type` | chat, code_gen, code_edit, debug, review, agentic, vision_ui, vision_diagram, vision_ocr |
+| `complexity` | trivial, normal, hard |
+
+Chain: `decision.chain` in order (`oc/jev-1.13-free` → `openrouter/typesafe/jev-1.13` →
+`ollama/clef-flash` → `cf/@cf/cloudflare/clef-flash`), total budget `decision.timeout_ms`.
+Then `heuristic_decide`. Features override answers where certain (has tools ⇒ `agentic`;
+has images ⇒ a `vision_*` type).
+
+Confidence below 0.6 ⇒ treat complexity one level higher (cheap insurance).
+
+### Decision model wire format
+
+**Unverified — fill in from `scripts/probe_decision_model.py` (P2-T1).**
+Record here: which endpoint works through 9Router, request shape, response shape,
+how probabilities/confidence are returned, typical latency.
+
+## 4. Scoring
+
+All components ∈ [0, 1]. Recomputed every 60 s per (profile, task_type) into Redis sorted
+set `gov:score:{profile}:{task_type}`; snapshot to `score_snapshots` every 15 min.
+
+```
+total = w_q·Q + w_r·R + w_l·L + w_c·C          (weights per profile in config)
+```
+
+**Q — quality.** Bayesian blend:
+
+```
+Q = (k·prior + Σ eval_scores + Σ passive_quality) / (k + n_evals + n_passive)
+k = 5                       # prior counts as 5 observations
+prior                       # config priors[profile], most specific glob wins
+eval_scores                 # eval_results for this profile/task_type, last 14 days, decayed
+passive_quality per leg     # 1.0, minus 0.5 if tool JSON invalid, minus 0.5 if truncated
+                            # (finish_reason=length with no max_tokens set by client),
+                            # minus 0.7 if client_retry; floor 0
+```
+
+If the model has no data for this task_type, use its profile-wide Q.
+
+**R — reliability.** Success rate over model-fault outcomes only (`errors.MODEL_FAULTS`),
+exponentially decayed (half-life 6 h), Beta(2,1) prior.
+
+**L — latency.** `0.7·(1 − clamp(ttft_p50 / 8 s)) + 0.3·clamp(tokens_per_s / 80)` over the
+last 24 h; unknown ⇒ 0.5.
+
+**C — cost.** free = 1.0, paid = 0.3 (until real prices are configured).
+
+### 4.3 Selection
+
+1. **Session pin** (`gov:pin:{session_key}`, TTL `session_pin_ttl_s`): if pinned model is
+   still a candidate, use it. Keeps agent sessions on one model (prompt cache, consistency).
+2. Else highest total. With probability `exploration_rate` (never for `coder-high`) pick the
+   best model with < 20 observations whose Q prior ≥ 0.6 — this is how new models earn data.
+3. **Fallbacks** (`max_fallbacks`): walk the ranking, prefer a different *provider* than all
+   previous picks, then a different *family*, then anything.
+4. Complexity `hard` on `coder` ⇒ restrict to models with Q ≥ 0.75 if any exist.
+5. Persist the new pin after the first successful response.
+
+## 5. Health state machine
+
+| Event | From | To | Notes |
+|---|---|---|---|
+| success | any routable | HEALTHY | reset failures |
+| success | HALF_OPEN | HEALTHY | |
+| QUOTA (429) | any | COOLDOWN | until now + Retry-After (default `quota_cooldown_default_s`) |
+| AUTH / NOT_FOUND | any | DEAD | until now + `dead_recheck_s` |
+| SERVER / TIMEOUT / PROTOCOL | HEALTHY/UNKNOWN | DEGRADED, then OPEN at `failure_threshold` consecutive | |
+| any model fault | HALF_OPEN | OPEN | restart `open_for_s` |
+| time ≥ until | OPEN | HALF_OPEN | one trial (probe or real request) |
+| time ≥ until | COOLDOWN / DEAD | UNKNOWN | |
+| BAD_REQUEST / CONTEXT / NETWORK | — | unchanged | not the model's fault; NETWORK = 9Router itself |
+| admin ban | any | EXCLUDED | |
+
+Routable: UNKNOWN, HEALTHY, DEGRADED (score penalty ×0.7), HALF_OPEN (only if no HEALTHY
+alternative scores within 10 %, to limit trial traffic on real requests).
+
+If **NETWORK** errors hit 3 different models within 30 s, mark the *upstream* down, return
+503 fast, and probe `/v1/models` every 10 s until it's back.
+
+## 6. Probing budget
+
+| Probe | Who | When | Cost |
+|---|---|---|---|
+| liveness | active set (top `active_set_size` per profile + used in last hour) | every `liveness_interval_s` | 1 output token |
+| sweep | every `chat` model not DEAD/EXCLUDED | daily, staggered, `sweep_concurrency` | 1 output token |
+| capability | new model ids | once on discovery, again weekly | ~50 tokens |
+| eval | top `evals.top_k_per_profile` per profile | nightly | ≤ 3.5k tokens per task |
+
+Real traffic counts as a liveness signal: a model that served a request successfully in the
+last interval is not probed.
+
+## 7. Patterns
+
+- **single** — one model; fallback only before first byte (TTFT deadline).
+- **cascade** (`coder-high`) — cheapest candidate with Q ≥ 0.7 drafts, non-streamed. Gate:
+  hard checks (non-empty, not truncated, tool JSON valid) + decision model "is this draft a
+  complete, correct answer? yes/no". `no` or confidence < 0.7 ⇒ escalate to top-Q model with
+  the original request (draft not shown to it). Result replayed as SSE if stream requested.
+- **critique** (`coder-high`, task_type `review`) — top model drafts; critic = best model of
+  a *different family*, no tools, asked for concrete defects only; drafter revises once.
+
+Every leg is a `request_log` row with the same `route_id`.

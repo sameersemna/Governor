@@ -1,0 +1,140 @@
+# Governor configuration. Secrets come from environment (.env), never from this file.
+# Every key here maps 1:1 to governor.config.GovernorConfig.
+
+server:
+  host: 0.0.0.0
+  port: 20140
+  # Rewrite the "model" field in responses to the profile name the client asked for
+  # (e.g. "coder"). The real upstream model is always in the x-governor-model header.
+  rewrite_model_field: true
+
+upstream:
+  name: 9router
+  base_url: http://zidan:20122/v1
+  # api key: GOVERNOR_UPSTREAM_API_KEY
+  connect_timeout_s: 5
+  read_timeout_s: 300
+  catalog_refresh_s: 900          # re-read /v1/models every 15 min
+
+# ---------------------------------------------------------------------------
+# Catalog classification. Order matters: first matching rule wins.
+# Classes: chat | decision | combo | router | alias | preset | batch | special
+# Only "chat" models are routing candidates. "decision" models feed the
+# decision client. Everything else is recorded but never routed to.
+# ---------------------------------------------------------------------------
+catalog:
+  rules:
+    - { class: batch,    id_regex: ':batch$' }
+    - { class: combo,    owned_by: combo }                 # 9Router fallback combos (free-*)
+    - { class: preset,   id_regex: '/@preset/' }
+    - { class: alias,    id_regex: '/~[^/]+/.+-latest$' }   # moving "-latest" aliases
+    - { class: decision, id_regex: '(^|/)(typesafe/)?jev-[0-9.]+(-free)?$|jev-1\.\d+' }
+    - { class: decision, id_regex: '(^|/)clef(-flash)?(:cloud)?$|cloudflare/clef' }
+    - { class: router,   id_regex: '(^|/)(auto|auto-code|auto-beta|auto:free|fusion|pareto-code|bodybuilder|jev-router|default|mimo-auto)$' }
+    - { class: router,   id_regex: '(^|/)openrouter/free$|kilo-auto/free$' }
+    - { class: special,  id_regex: 'guard|safety|safeguard|parakeet|-asr|riva-translate|lyria|-image|image-\d|gpt-audio|embed|rerank|nemotron-parse|diffusion|ising-calibration|/sonar|relace-search|content-safety' }
+    - { class: chat }                                       # default
+
+  # Cost tier per provider prefix (first path segment of the id).
+  # TODO(Sameer): confirm which prefixes bill real money. "cl" is assumed paid.
+  tiers:
+    default: free
+    paid_prefixes: [cl]
+  # ids ending in these are always treated as free regardless of prefix
+  free_suffixes: [':free', '-free']
+
+# ---------------------------------------------------------------------------
+# Public profiles served on Governor's own /v1/models
+# ---------------------------------------------------------------------------
+profiles:
+  coder:
+    description: General coding (chat, edit, debug, agentic tool loops). Fast, streaming, single model.
+    requires: { tools: true }
+    pattern: single
+    allow_paid: false
+    reasoning_effort: medium
+    weights: { quality: 0.45, reliability: 0.25, latency: 0.20, cost: 0.10 }
+  coder-high:
+    description: Hard coding tasks. May cascade (draft -> gate -> escalate). Paid models allowed.
+    requires: { tools: true, min_context: 128000 }
+    pattern: cascade
+    allow_paid: true
+    reasoning_effort: high
+    weights: { quality: 0.65, reliability: 0.20, latency: 0.10, cost: 0.05 }
+  vision:
+    description: Image understanding (screenshots, UI, diagrams, OCR) with code awareness.
+    requires: { vision: true }
+    pattern: single
+    allow_paid: false
+    reasoning_effort: medium
+    weights: { quality: 0.50, reliability: 0.25, latency: 0.15, cost: 0.10 }
+
+# Hand-set priors (0..1) for quality per profile. Applied by fnmatch on model id.
+# These only seed the ranking; evals and live telemetry take over as data arrives.
+priors:
+  coder:
+    '*claude-opus-5.5*': 0.95
+    '*claude-sonnet-5.5*': 0.92
+    '*gpt-5.2-codex*': 0.90
+    '*kimi-k3*': 0.85
+    '*glm-5.3*': 0.82
+    '*deepseek-v4*': 0.82
+    '*qwen3-coder*': 0.78
+    '*laguna-s-2.1*': 0.75
+    '*nemotron-3-ultra*': 0.72
+    '*gpt-oss*120b*': 0.70
+    '*codestral*': 0.68
+    '*': 0.50
+  vision:
+    '*gemini-4*': 0.90
+    '*gemini-3.8-flash*': 0.85
+    '*kimi-k3*': 0.82
+    '*nemotron-3.5-super-vl*': 0.75
+    '*mistral-small-3.1*': 0.60
+    '*': 0.50
+
+# ---------------------------------------------------------------------------
+# Decision models (System One / Jev-compatible), tried in order.
+# Reached through 9Router's chat-completions surface. See docs/ROUTING.md §3.
+# ---------------------------------------------------------------------------
+decision:
+  enabled: true
+  timeout_ms: 1200
+  cache_ttl_s: 600
+  chain:
+    - oc/jev-1.13-free
+    - openrouter/typesafe/jev-1.13
+    - ollama/clef-flash
+    - cf/@cf/cloudflare/clef-flash
+  # if every decision model fails or times out -> deterministic heuristics
+
+# ---------------------------------------------------------------------------
+# Health & probing. Free-tier quotas are precious: probe little, observe a lot.
+# ---------------------------------------------------------------------------
+health:
+  liveness_interval_s: 600        # active set only
+  active_set_size: 12             # top-K per profile + anything used in the last hour
+  full_sweep_interval_s: 86400    # whole candidate pool, staggered
+  sweep_concurrency: 4
+  capability_probe_on_discovery: true
+  circuit:
+    failure_threshold: 3          # consecutive failures -> OPEN
+    open_for_s: 300               # then HALF_OPEN (one trial request)
+  quota_cooldown_default_s: 3600  # when a 429 has no Retry-After
+  dead_recheck_s: 86400
+
+routing:
+  ttft_deadline_s: 25             # fallback allowed only before the first byte is sent
+  max_fallbacks: 3
+  exploration_rate: 0.05          # small share of traffic tries promising unproven models
+  session_pin_ttl_s: 7200
+  context_safety_margin: 1.15
+
+evals:
+  schedule_cron: "30 3 * * *"     # nightly, Europe/Berlin
+  top_k_per_profile: 8
+  sandbox_timeout_s: 60
+
+storage:
+  # DSNs come from env: GOVERNOR_DATABASE_URL, GOVERNOR_REDIS_URL
+  request_log_retention_days: 30

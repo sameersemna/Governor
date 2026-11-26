@@ -1,0 +1,151 @@
+"""Configuration: YAML file (behaviour) + environment (secrets, DSNs).
+
+Load with ``load_config()``. The YAML path defaults to ``config/governor.yaml`` and can be
+overridden with ``GOVERNOR_CONFIG``.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ModelClass = Literal["chat", "decision", "combo", "router", "alias", "preset", "batch", "special"]
+Pattern = Literal["single", "cascade", "critique"]
+
+
+class ServerConfig(BaseModel):
+    host: str = "0.0.0.0"
+    port: int = 20140
+    rewrite_model_field: bool = True
+
+
+class UpstreamConfig(BaseModel):
+    name: str = "9router"
+    base_url: str = "http://zidan:20122/v1"
+    connect_timeout_s: float = 5
+    read_timeout_s: float = 300
+    catalog_refresh_s: int = 900
+
+
+class CatalogRule(BaseModel):
+    model_config = {"populate_by_name": True}
+
+    cls: ModelClass = Field(alias="class")
+    id_regex: str | None = None
+    owned_by: str | None = None
+
+
+class TierConfig(BaseModel):
+    default: Literal["free", "paid"] = "free"
+    paid_prefixes: list[str] = Field(default_factory=list)
+
+
+class CatalogConfig(BaseModel):
+    rules: list[CatalogRule] = Field(default_factory=lambda: [CatalogRule(**{"class": "chat"})])
+    tiers: TierConfig = Field(default_factory=TierConfig)
+    free_suffixes: list[str] = Field(default_factory=lambda: [":free", "-free"])
+
+
+class Requirements(BaseModel):
+    tools: bool = False
+    vision: bool = False
+    min_context: int = 0
+
+
+class Weights(BaseModel):
+    quality: float = 0.5
+    reliability: float = 0.25
+    latency: float = 0.15
+    cost: float = 0.10
+
+
+class ProfileConfig(BaseModel):
+    description: str = ""
+    requires: Requirements = Field(default_factory=Requirements)
+    pattern: Pattern = "single"
+    allow_paid: bool = False
+    reasoning_effort: str | None = None
+    weights: Weights = Field(default_factory=Weights)
+
+
+class DecisionConfig(BaseModel):
+    enabled: bool = True
+    timeout_ms: int = 1200
+    cache_ttl_s: int = 600
+    chain: list[str] = Field(default_factory=list)
+
+
+class CircuitConfig(BaseModel):
+    failure_threshold: int = 3
+    open_for_s: int = 300
+
+
+class HealthConfig(BaseModel):
+    liveness_interval_s: int = 600
+    active_set_size: int = 12
+    full_sweep_interval_s: int = 86400
+    sweep_concurrency: int = 4
+    capability_probe_on_discovery: bool = True
+    circuit: CircuitConfig = Field(default_factory=CircuitConfig)
+    quota_cooldown_default_s: int = 3600
+    dead_recheck_s: int = 86400
+
+
+class RoutingConfig(BaseModel):
+    ttft_deadline_s: float = 25
+    max_fallbacks: int = 3
+    exploration_rate: float = 0.05
+    session_pin_ttl_s: int = 7200
+    context_safety_margin: float = 1.15
+
+
+class EvalsConfig(BaseModel):
+    schedule_cron: str = "30 3 * * *"
+    top_k_per_profile: int = 8
+    sandbox_timeout_s: int = 60
+
+
+class StorageConfig(BaseModel):
+    request_log_retention_days: int = 30
+
+
+class GovernorConfig(BaseModel):
+    server: ServerConfig = Field(default_factory=ServerConfig)
+    upstream: UpstreamConfig = Field(default_factory=UpstreamConfig)
+    catalog: CatalogConfig = Field(default_factory=CatalogConfig)
+    profiles: dict[str, ProfileConfig] = Field(default_factory=dict)
+    priors: dict[str, dict[str, float]] = Field(default_factory=dict)
+    decision: DecisionConfig = Field(default_factory=DecisionConfig)
+    health: HealthConfig = Field(default_factory=HealthConfig)
+    routing: RoutingConfig = Field(default_factory=RoutingConfig)
+    evals: EvalsConfig = Field(default_factory=EvalsConfig)
+    storage: StorageConfig = Field(default_factory=StorageConfig)
+
+
+class Secrets(BaseSettings):
+    """Secrets and connection strings, read from env / .env only."""
+
+    model_config = SettingsConfigDict(env_prefix="GOVERNOR_", env_file=".env", extra="ignore")
+
+    upstream_api_key: str = ""
+    api_keys: str = ""  # comma-separated keys clients must present; empty = no auth (LAN only)
+    database_url: str = "postgresql+asyncpg://governor:governor@latitude:5432/governor"
+    redis_url: str = "redis://latitude:6379/3"
+
+    def client_keys(self) -> set[str]:
+        return {k.strip() for k in self.api_keys.split(",") if k.strip()}
+
+
+DEFAULT_CONFIG_PATH = Path("config/governor.yaml")
+
+
+def load_config(path: str | Path | None = None) -> GovernorConfig:
+    p = Path(path) if path else Path(os.environ.get("GOVERNOR_CONFIG") or DEFAULT_CONFIG_PATH)
+    with p.open(encoding="utf-8") as fh:
+        raw = yaml.safe_load(fh) or {}
+    return GovernorConfig.model_validate(raw)

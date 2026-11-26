@@ -1,0 +1,25 @@
+id: py-gen-lru
+profile: coder
+task_type: code_gen
+prompt: |
+  Write a Python class `LRUCache` with `__init__(self, capacity: int)`,
+  `get(self, key) -> int` (returns -1 if missing) and `put(self, key, value) -> None`.
+  Both operations must be O(1). Do not use functools.lru_cache.
+  Return only one ```python block.
+grader:
+  kind: pytest
+  tests: |
+    from solution import LRUCache
+    def test_basic():
+        c = LRUCache(2)
+        c.put(1, 1); c.put(2, 2)
+        assert c.get(1) == 1
+        c.put(3, 3)            # evicts 2
+        assert c.get(2) == -1
+        c.put(4, 4)            # evicts 1
+        assert c.get(1) == -1
+        assert c.get(3) == 3 and c.get(4) == 4
+    def test_update_refreshes():
+        c = LRUCache(2)
+        c.put(1, 1); c.put(2, 2); c.put(1, 10); c.put(3, 3)
+        assert c.get(1) == 10 and c.get(2) == -1

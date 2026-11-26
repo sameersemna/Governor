@@ -1,0 +1,33 @@
+# Data model
+
+## PostgreSQL (durable) — on latitude, database `governor`
+
+Reference DDL: `migrations/0001_init.sql` (becomes Alembic revision 0001 in P1-T5).
+
+| Table | Rows | Written by | Read by |
+|---|---|---|---|
+| `upstreams` | one per upstream (9router) | startup | catalog |
+| `models` | one per model id ever seen (never deleted; `removed_at`) | catalog refresh, capability probes, admin | select, admin |
+| `probe_results` | one per probe | probes | scoring (reliability/latency), admin |
+| `health_events` | one per state transition | health | admin, forensics |
+| `request_log` | one per upstream leg | telemetry writer (batched) | scoring, client-retry detection |
+| `eval_runs` / `eval_results` | nightly | eval runner | scoring (quality) |
+| `score_snapshots` | every 15 min per profile × task_type × model | scorer | dashboard, "why X?" |
+
+Retention: `request_log` and `probe_results` older than `storage.request_log_retention_days`
+are deleted daily (after aggregates are folded into scores).
+
+## Redis (hot) — on latitude, DB 3
+
+| Key | Type | TTL | Content |
+|---|---|---|---|
+| `gov:health:{model_id}` | hash | none | state, consecutive_failures, until, last_ok, last_failure |
+| `gov:score:{profile}:{task_type}` | zset | 10 min | model_id → total score |
+| `gov:scoreparts:{profile}:{task_type}` | hash | 10 min | model_id → JSON breakdown |
+| `gov:pin:{session_key}` | string | `session_pin_ttl_s` | model_id |
+| `gov:decision:{hash}` | string | `decision.cache_ttl_s` | JSON Decision |
+| `gov:lastreq:{session_key}` | string | 90 s | sha of last user message + route_id (client-retry detection) |
+| `gov:upstream:down` | string | 30 s | set while 9Router itself is unreachable |
+
+If Redis is unavailable Governor keeps an in-process copy of health/scores/pins (single
+instance deployment makes this safe) and logs `redis.degraded`.

@@ -1,0 +1,11 @@
+id: vision-login-form
+profile: vision
+task_type: vision_ui
+image: assets/login_form.png
+prompt: |
+  This is a screenshot of a UI. List every visible text label exactly as written,
+  then write a minimal HTML form that reproduces it. Put the labels first as a
+  bullet list.
+grader:
+  kind: contains
+  must_contain: ["Sign in", "Email", "Password", "Continue", "<form", "type=\"password\""]
