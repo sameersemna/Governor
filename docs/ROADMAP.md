@@ -51,7 +51,7 @@ when individual upstream models are down.
 
 ## Phase 2 — Measured ranking + decision models (v0.2)
 
-- [ ] **P2-T1 Verify decision-model wire format** — run `scripts/probe_decision_model.py`
+- [x] **P2-T1 Verify decision-model wire format** — run `scripts/probe_decision_model.py`
   against each model in `decision.chain`; document results in ROUTING.md §3. No code beyond
   script fixes.
 - [ ] **P2-T2 Capability probes** — tools (forced function call, JSON parses) and vision

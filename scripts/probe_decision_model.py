@@ -76,6 +76,11 @@ def call(client: httpx.Client, label: str, url: str, body: dict[str, Any]) -> No
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default=None, help="default: first entry of decision.chain")
+    ap.add_argument(
+        "--systemone-only",
+        action="store_true",
+        help="probe only the native /v1/systemone endpoint",
+    )
     args = ap.parse_args()
     cfg = load_config()
     model = args.model or cfg.decision.chain[0]
@@ -85,21 +90,60 @@ def main() -> None:
 
     with httpx.Client(headers=headers, timeout=30) as c:
         msgs = [{"role": "user", "content": PROMPT}]
+        systemone_body = {
+            "model": model,
+            "state": PROMPT,
+            "questions": {
+                "task_type": {
+                    "type": "choice",
+                    "instructions": "Which task type best describes the request?",
+                    "criteria": {
+                        "chat": "explanation or general question",
+                        "code_gen": "write new code",
+                        "code_edit": "modify or refactor existing code",
+                        "debug": "diagnose an error or failing test",
+                        "review": "critique a diff or code",
+                        "agentic": "use tools or perform a workflow",
+                        "vision_ui": "understand UI screenshot",
+                        "vision_diagram": "understand architecture or chart",
+                        "vision_ocr": "read text in an image",
+                    },
+                },
+                "complexity": {
+                    "type": "choice",
+                    "instructions": "How complex is the request?",
+                    "criteria": {
+                        "trivial": "simple or direct",
+                        "normal": "moderate implementation",
+                        "hard": "hard debugging or deep reasoning",
+                    },
+                },
+            },
+        }
+        if args.systemone_only:
+            call(
+                c,
+                "4a. /v1/systemone native",
+                f"{base}/systemone",
+                systemone_body,
+            )
+            return
         call(
             c,
             "1. chat/completions plain",
             f"{base}/chat/completions",
-            {"model": model, "messages": msgs, "max_tokens": 16},
+            {"model": model, "messages": msgs, "max_tokens": 1},
         )
         call(
             c,
             "2. chat/completions json_schema",
             f"{base}/chat/completions",
-            {"model": model, "messages": msgs, "response_format": SCHEMA, "max_tokens": 64},
+            {"model": model, "messages": msgs, "response_format": SCHEMA, "max_tokens": 1},
         )
         decisions_body = {
             "model": model,
             "input": PROMPT.split("Question:")[0].strip(),
+            "max_tokens": 1,
             "questions": [
                 {
                     "id": "task_type",
@@ -109,7 +153,33 @@ def main() -> None:
                 {"id": "complexity", "type": "choice", "options": ["trivial", "normal", "hard"]},
             ],
         }
-        call(c, "3a. {base}/decisions", f"{base}/decisions", decisions_body)
+        call(c, "3a. /v1/decisions", f"{base}/decisions", decisions_body)
+        call(
+            c,
+            "4a. /v1/systemone native",
+            f"{base}/systemone",
+            systemone_body,
+        )
+        call(
+            c,
+            "4b. /v1/systemone retry with minimal state",
+            f"{base}/systemone",
+            {
+                "model": model,
+                "state": "Which team should handle this?",
+                "questions": {
+                    "team": {
+                        "type": "choice",
+                        "instructions": "Which team is correct?",
+                        "criteria": {
+                            "billing": "payments",
+                            "shipping": "delivery",
+                            "technical": "bugs",
+                        },
+                    }
+                },
+            },
+        )
         root = base.rsplit("/v1", 1)[0]
         call(c, "3b. /api/alpha/decisions", f"{root}/api/alpha/decisions", decisions_body)
 

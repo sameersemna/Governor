@@ -52,9 +52,28 @@ task keywords, `hard_prompt_tokens`, and per-task confidence values configured u
 
 ### Decision model wire format
 
-**Unverified — fill in from `scripts/probe_decision_model.py` (P2-T1).**
-Record here: which endpoint works through 9Router, request shape, response shape,
-how probabilities/confidence are returned, typical latency.
+Verified by `scripts/probe_decision_model.py` on 2026-11-26:
+
+- These models are native decisions/System One models, not general chat-completions models.
+  Both `chat/completions` plain and `chat/completions` JSON-schema requests returned 400
+  protocol errors for Jev and Clef.
+- The native endpoint is `POST {base}/systemone` (9Router root `base/v1`), with body:
+  `{"model": "<model-id>", "state": "<request text>", "questions": { ...choice questions... }}`
+  `questions` values use `type: "choice"`, `instructions`, and `criteria`.
+- A successful Jev response is `{"model": "...", "answers": {"task_type": {...},
+  "complexity": {...}}, "usage": {...}}`. Each answer includes `choice`,
+  `probabilities`, and `confidence`.
+- Cloudflare wraps the same answer shape under `{"result": {"model": "clef-flash",
+  "answers": {...}, "usage": {...}}, "success": true, "errors": [], "messages": []}`.
+- Live P2-T1 outcomes: `oc/jev-1.13-free` 200 in about 120.6 s;
+  `openrouter/typesafe/jev-1.13` 200 in about 120.8 s;
+  `ollama/clef-flash` 402 quota exhausted;
+  `cf/@cf/cloudflare/clef-flash` 200 in about 121.0 s.
+- `POST /v1/decisions` returned 404. `/api/alpha/decisions` returned 401 in P2-T1.
+
+The native Jev/Clef wire shape and confidence fields are now verified, while the
+decision latency is above the configured 1.2 s routing budget for both successful Jev
+routes. `DecisionClient` must use a hard total timeout and heuristics fallback.
 
 ## 4. Scoring
 
