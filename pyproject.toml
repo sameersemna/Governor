@@ -48,6 +48,7 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 markers = [
     "live: hits a real upstream (9Router). Skipped unless GOVERNOR_LIVE_TESTS=1.",
+    "postgres: requires GOVERNOR_TEST_DATABASE_URL.",
 ]
 
 [tool.ruff]

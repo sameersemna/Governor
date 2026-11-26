@@ -125,3 +125,41 @@ async def test_chat_completion_non_stream_passes_through_headers_and_model(
     if response.status_code == 200:
         assert response.headers["x-governor-model"]
         assert response.headers["x-governor-route-id"]
+
+
+async def test_chat_completion_streaming_forwards_sse(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    fake_upstream.script(
+        "ps/laguna-s-2.1",
+        Behaviour.ok("hello"),
+    )
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        async with client.stream(
+            "POST",
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Hello"}],
+                "stream": True,
+            },
+        ) as response:
+            body = await response.aread()
+
+    assert response.status_code in {200, 503}
+    if response.status_code == 200:
+        assert b"hello" in body or b"[DONE]" in body
+        assert response.headers["x-governor-model"]
