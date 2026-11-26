@@ -1,11 +1,35 @@
 from __future__ import annotations
 
 import httpx
+import pytest
 from asgi_lifespan import LifespanManager
 
 from governor.config import GovernorConfig, Secrets
 from governor.main import create_app
 from tests.fakes.fake_upstream import FakeUpstream
+
+
+def test_secrets_load_environment_database_redis_and_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(
+        "GOVERNOR_DATABASE_URL",
+        "postgresql+asyncpg://governor:test@latitude:5432/governor",
+    )
+    monkeypatch.setenv(
+        "GOVERNOR_DATABASE_URL_SYNC",
+        "postgresql://governor:test@latitude:5432/governor",
+    )
+    monkeypatch.setenv("GOVERNOR_REDIS_URL", "redis://latitude:6379/3")
+    monkeypatch.setenv("GOVERNOR_REDIS_PREFIX", "governor-test:")
+
+    secrets = Secrets(_env_file=None)
+
+    assert secrets.database_url.endswith("/governor")
+    assert secrets.database_url_sync.startswith("postgresql://")
+    assert secrets.redis_url == "redis://latitude:6379/3"
+    assert secrets.redis_prefix == "governor-test:"
+    assert secrets.redis_key("health", "model-a") == "governor-test:health:model-a"
 
 
 async def test_models_endpoint_lists_profiles(

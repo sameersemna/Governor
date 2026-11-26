@@ -153,10 +153,17 @@ class Secrets(BaseSettings):
     upstream_api_key: str = ""
     api_keys: str = ""  # comma-separated keys clients must present; empty = no auth (LAN only)
     database_url: str = "postgresql+asyncpg://governor:governor@latitude:5432/governor"
+    database_url_sync: str = "postgresql://governor:governor@latitude:5432/governor"
     redis_url: str = "redis://latitude:6379/3"
+    redis_prefix: str = "gov"
 
     def client_keys(self) -> set[str]:
         return {k.strip() for k in self.api_keys.split(",") if k.strip()}
+
+    def redis_key(self, *parts: str) -> str:
+        prefix = self.redis_prefix.strip().strip(":")
+        components = [prefix, *(part.strip().strip(":") for part in parts if part.strip())]
+        return ":".join(component for component in components if component)
 
 
 DEFAULT_CONFIG_PATH = Path("config/governor.yaml")
