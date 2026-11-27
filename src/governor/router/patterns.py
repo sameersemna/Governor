@@ -41,6 +41,145 @@ class SinglePatternResult:
     error_code: str = ""
 
 
+@dataclass(frozen=True)
+class CascadeResult:
+    accepted: bool
+    answer: str
+    sse_text: str = ""
+    drafter: str = ""
+    escalator: str = ""
+
+
+def _sse_answer(answer: str) -> str:
+    chunk = json.dumps(
+        {
+            "id": "chatcmpl-governor",
+            "object": "chat.completion.chunk",
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"content": answer},
+                    "finish_reason": None,
+                }
+            ],
+        }
+    )
+    final = json.dumps(
+        {
+            "id": "chatcmpl-governor",
+            "object": "chat.completion.chunk",
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+        }
+    )
+    return f"data: {chunk}\n\ndata: {final}\n\ndata: [DONE]\n\n"
+
+
+def _cascade_hard_checks_pass(
+    answer: str,
+    *,
+    hard_checks: dict[str, bool] | None,
+) -> bool:
+    checks = {
+        "non_empty": True,
+        "not_truncated": True,
+        "tool_json_valid": True,
+    }
+    if hard_checks is not None:
+        checks.update(hard_checks)
+    if checks["non_empty"] and not answer.strip():
+        return False
+    if checks["not_truncated"] and answer.strip().endswith("..."):
+        return False
+    return bool(checks["tool_json_valid"])
+
+
+async def cascade(
+    app_or_upstream: Any,
+    *,
+    drafter: str,
+    escalator: str,
+    body: dict[str, Any],
+    draft_gate: Any,
+    now: float,
+    ttft_deadline_s: float,
+    hard_checks: dict[str, bool] | None = None,
+) -> CascadeResult:
+    """Buffer a cheap draft, gate it, and escalate to a stronger model when needed."""
+    transport = httpx.ASGITransport(app=app_or_upstream)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://governor-upstream",
+    ) as client:
+        draft_body = dict(body)
+        draft_body["model"] = drafter
+        draft_body["stream"] = False
+        draft_response = await asyncio.wait_for(
+            client.post(
+                "/v1/chat/completions",
+                json=draft_body,
+                timeout=ttft_deadline_s,
+            ),
+            timeout=ttft_deadline_s,
+        )
+        if draft_response.status_code >= 400:
+            answer = ""
+        else:
+            try:
+                draft_payload = draft_response.json()
+                answer = str(draft_payload["choices"][0]["message"]["content"] or "")
+            except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+                answer = ""
+
+        gate_passes = _cascade_hard_checks_pass(answer, hard_checks=hard_checks) and bool(
+            draft_gate(answer)
+        )
+        if gate_passes:
+            sse_text = _sse_answer(answer) if body.get("stream") is True else ""
+            return CascadeResult(
+                accepted=True,
+                answer=answer,
+                sse_text=sse_text,
+                drafter=drafter,
+            )
+
+        final_body = dict(body)
+        final_body["model"] = escalator
+        final_body["stream"] = False
+        final_response = await asyncio.wait_for(
+            client.post(
+                "/v1/chat/completions",
+                json=final_body,
+                timeout=ttft_deadline_s,
+            ),
+            timeout=ttft_deadline_s,
+        )
+        if final_response.status_code >= 400:
+            return CascadeResult(
+                accepted=False,
+                answer="",
+                drafter=drafter,
+                escalator=escalator,
+            )
+        try:
+            final_payload = final_response.json()
+            final_answer = str(final_payload["choices"][0]["message"]["content"] or "")
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            return CascadeResult(
+                accepted=False,
+                answer="",
+                drafter=drafter,
+                escalator=escalator,
+            )
+        sse_text = _sse_answer(final_answer) if body.get("stream") is True else ""
+        return CascadeResult(
+            accepted=True,
+            answer=final_answer,
+            sse_text=sse_text,
+            drafter=drafter,
+            escalator=escalator,
+        )
+
+
 @asynccontextmanager
 async def _pattern_client(app_or_upstream: Any) -> AsyncIterator[httpx.AsyncClient]:
     real_http = getattr(app_or_upstream, "_http", None)

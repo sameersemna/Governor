@@ -73,7 +73,7 @@ when individual upstream models are down.
 - [x] **P3-T1 Eval runner** — load `evals/tasks/*.yaml`, sandboxed pytest grader
   (subprocess, `python -I`, temp dir, timeout, no network), contains/regex/tool_call
   graders; CLI `governor-eval`; nightly job on top-K; writes eval_runs/eval_results.
-- [ ] **P3-T2 Cascade pattern** for `coder-high` per ROUTING.md §7.
+- [x] **P3-T2 Cascade pattern** for `coder-high` per ROUTING.md §7.
 - [ ] **P3-T3 Critique pattern** for review tasks on `coder-high`.
 - [ ] **P3-T4 Status page** — `/governor/ui`: single HTML page (no build step) showing
   ranking per profile, health states, recent failures, upstream status.
