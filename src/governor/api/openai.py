@@ -123,6 +123,7 @@ async def chat_completions(
     route_id = str(uuid.uuid4())
     state.route_legs[route_id] = []
     state.route_decisions[route_id] = {
+        "created_at": time.time(),
         "task_type": decision.task_type,
         "complexity": decision.complexity,
         "confidence": decision.confidence,

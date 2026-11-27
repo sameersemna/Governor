@@ -82,6 +82,9 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert html.count("<head>") == 1
     assert 'id="activityChart"' in html
     assert 'fetch("/metrics"' in html
+    assert 'getJson("/governor/routes")' in html
+    assert "drawActivity(routes" in html
+    assert "[.18,.26,.22,.42,.38,.61,.52,.76,.68,.83,.72,.96]" not in html
     assert "System One decision" in html
     assert "governor_decision_total" in html
     assert "String.fromCharCode(10)" in html

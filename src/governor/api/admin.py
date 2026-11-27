@@ -871,9 +871,10 @@ const state={chart:null,profile:"coder"};
 async function getJson(path){const r=await fetch(path,{cache:"no-store"});if(!r.ok)throw new Error(path+" "+r.status);return r.json()}
 async function refresh(){
   try{
-    const [upstream, ranked, health] = await Promise.all([
+    const [upstream, ranked, routes, health] = await Promise.all([
       getJson("/governor/upstream"),
       getJson("/governor/models?profile=coder&task_type=debug"),
+      getJson("/governor/routes"),
       fetch("/metrics",{cache:"no-store"}).then(r=>{
         if(!r.ok) throw new Error("metrics "+r.status);
         return r.text();
@@ -909,12 +910,22 @@ async function refresh(){
       const pct=Math.round((m.prior||0)*100);
       return `<tr><td class="model" title="${m.id}">${m.id}</td><td>${m.provider}</td><td><span class="badge ${m.health}">${m.health}</span></td><td>${pct}%</td><td><div class="bar"><span style="width:${pct}%"></span></div></td></tr>`;
     }).join("");
-    drawActivity(requestTotal);
+    const failedRoutes=(routes||[]).filter(route=>(route.legs||[]).some(leg=>leg.ok===false)).slice(0,8);
+    const failures=document.getElementById("failures");
+    failures.innerHTML=failedRoutes.length?failedRoutes.map(route=>{
+      const legs=route.legs||[];
+      const failedLeg=legs.find(leg=>leg.ok===false)||{};
+      const profile=failedLeg.profile||"unknown";
+      const model=failedLeg.model_id||"unknown";
+      const reason=failedLeg.status||failedLeg.failure||"failed";
+      return `<div class="failure"><strong>${escapeHtml(profile)} · ${escapeHtml(model)}</strong><div>${escapeHtml(reason)} · route ${escapeHtml(route.route_id)}</div></div>`;
+    }).join(""):'<div class="error-empty">No route failures recorded</div>';
+    drawActivity(routes);
   }catch(e){
     document.getElementById("upstream-short").textContent="Data unavailable";
   }
 }
-function drawActivity(total){
+function drawActivity(routes){
   const canvas=document.getElementById("activityChart");
   const ctx=canvas.getContext("2d");
   const dpr=window.devicePixelRatio||1;
@@ -924,7 +935,22 @@ function drawActivity(total){
   ctx.strokeStyle="rgba(148,163,184,.12)";
   ctx.fillStyle="#94a3b8";ctx.font="11px sans-serif";
   for(let i=0;i<5;i++){const y=20+i*(rect.height-45)/4;ctx.beginPath();ctx.moveTo(38,y);ctx.lineTo(rect.width-12,y);ctx.stroke()}
-  const values=[.18,.26,.22,.42,.38,.61,.52,.76,.68,.83,.72,.96];
+  const windowSelect=document.getElementById("time-window");
+  const windowValue=windowSelect?.value||"1h";
+  const windowSeconds={ "15m":900,"1h":3600,"24h":86400 }[windowValue]||3600;
+  const nowSeconds=Math.floor(Date.now()/1000);
+  const buckets=Array.from({length:12},()=>0);
+  (routes||[]).forEach(route=>{
+    const decision=route.decision||{};
+    const created=Number(decision.created_at||0);
+    if(created>0&&created>=nowSeconds-windowSeconds){
+      const elapsed=nowSeconds-created;
+      const bucket=Math.min(11,Math.max(0,Math.floor((windowSeconds-elapsed)/windowSeconds*12)));
+      buckets[11-bucket]++;
+    }
+  });
+  const max=Math.max(...buckets,1);
+  const values=buckets.map(value=>value/max);
   const area=rect.width-50;const base=rect.height-26;
   ctx.beginPath();
   values.forEach((v,i)=>{const x=38+i*(area/(values.length-1));const y=base-v*(rect.height-55);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
