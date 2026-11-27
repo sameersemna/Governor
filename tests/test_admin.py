@@ -44,6 +44,45 @@ async def test_admin_ranked_models_upstream_routes_and_metrics(
     assert missing_route.status_code == 404
 
 
+async def test_admin_route_list_and_safe_config(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        app.state.gov.route_legs["route-test"] = [
+            {
+                "leg_role": "primary",
+                "profile": "coder",
+                "model_id": "nvidia/test-model",
+                "status": "ok",
+                "ok": True,
+            }
+        ]
+        routes = await client.get("/governor/routes")
+        config = await client.get("/governor/config")
+
+    assert routes.status_code == 200
+    assert routes.json()[0]["route_id"] == "route-test"
+    assert routes.json()[0]["legs"][0]["profile"] == "coder"
+    assert routes.json()[0]["legs"][0]["model_id"] == "nvidia/test-model"
+    assert config.status_code == 200
+    assert set(config.json()["profiles"]) == {"coder", "coder-high", "vision"}
+    assert "api_keys" not in config.json()
+    assert "database_url" not in config.json()
+
+
 async def test_admin_model_detail_ban_and_unban(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,

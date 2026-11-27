@@ -37,6 +37,12 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert "Routing leaderboard" in html
     assert "/governor/upstream" in html
     assert "/governor/models" in html
+    assert 'id="view-overview"' in html
+    assert 'id="view-models"' in html
+    assert 'id="view-routes"' in html
+    assert 'id="view-settings"' in html
+    assert "activateTab" in html
+    assert "location.hash" in html
     assert html.count('<html lang="en">') == 1
     assert html.count("<head>") == 1
     assert 'id="activityChart"' in html

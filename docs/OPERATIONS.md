@@ -44,6 +44,11 @@ curl -s http://zidan:20140/v1/models | jq
 Open `http://zidan:20140/governor/ui` for live KPIs, request activity, model-health
 distribution, routing leaders, Redis state, and upstream catalog counts. The page polls
 Governor admin and Prometheus endpoints every 30 seconds and requires no build step.
+Use the sidebar to open dedicated views:
+
+- **Models**: searchable/rankable chat pool with health, priors, capabilities, probes, and ban controls
+- **Routes**: recent in-process route decisions and selected upstream legs
+- **Settings**: read-only server, upstream, routing, health, decision, and profile configuration
 
 ## Day-to-day
 

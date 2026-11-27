@@ -187,6 +187,70 @@ async def route_detail(request: Request, route_id: str) -> dict[str, Any]:
     return {"route_id": route_id, "legs": legs}
 
 
+@router.get("/governor/routes")
+async def route_list(request: Request) -> list[dict[str, Any]]:
+    _guard(request)
+    state = request.app.state.gov
+    return [
+        {"route_id": route_id, "legs": legs}
+        for route_id, legs in reversed(list(state.route_legs.items()))
+    ]
+
+
+@router.get("/governor/config")
+async def safe_config(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    cfg = state.cfg
+    return {
+        "server": {
+            "host": cfg.server.host,
+            "port": cfg.server.port,
+            "rewrite_model_field": cfg.server.rewrite_model_field,
+        },
+        "upstream": {
+            "name": cfg.upstream.name,
+            "base_url": cfg.upstream.base_url,
+            "connect_timeout_s": cfg.upstream.connect_timeout_s,
+            "read_timeout_s": cfg.upstream.read_timeout_s,
+            "catalog_refresh_s": cfg.upstream.catalog_refresh_s,
+        },
+        "profiles": {
+            name: {
+                "description": profile.description,
+                "pattern": profile.pattern,
+                "allow_paid": profile.allow_paid,
+                "reasoning_effort": profile.reasoning_effort,
+                "requires": {
+                    "tools": profile.requires.tools,
+                    "vision": profile.requires.vision,
+                    "min_context": profile.requires.min_context,
+                },
+            }
+            for name, profile in cfg.profiles.items()
+        },
+        "health": {
+            "liveness_interval_s": cfg.health.liveness_interval_s,
+            "active_set_size": cfg.health.active_set_size,
+            "full_sweep_interval_s": cfg.health.full_sweep_interval_s,
+            "sweep_concurrency": cfg.health.sweep_concurrency,
+            "full_sweep_batch_size": cfg.health.full_sweep_batch_size,
+        },
+        "routing": {
+            "ttft_deadline_s": cfg.routing.ttft_deadline_s,
+            "max_fallbacks": cfg.routing.max_fallbacks,
+            "exploration_rate": cfg.routing.exploration_rate,
+            "session_pin_ttl_s": cfg.routing.session_pin_ttl_s,
+        },
+        "decision": {
+            "enabled": cfg.decision.enabled,
+            "timeout_ms": cfg.decision.timeout_ms,
+            "cache_ttl_s": cfg.decision.cache_ttl_s,
+            "confidence_threshold": cfg.decision.confidence_threshold,
+        },
+    }
+
+
 @router.get("/governor/upstream")
 async def upstream_status(request: Request) -> dict[str, Any]:
     _guard(request)
@@ -322,6 +386,9 @@ body {
   background:transparent;color:var(--muted);cursor:pointer;font:inherit;
 }
 .nav button.active { background:rgba(96,165,250,.12); color:var(--text); }
+.nav button:focus-visible,.filter-button:focus-visible,.icon-button:focus-visible {
+  outline:2px solid var(--blue);outline-offset:2px;
+}
 .sidebar-foot { position:absolute; bottom:20px; left:16px; right:16px; }
 .status-pill {
   display:flex;align-items:center;gap:8px;padding:10px;border:1px solid var(--border);
@@ -332,6 +399,48 @@ body {
 .topbar { display:flex;justify-content:space-between;align-items:center;margin-bottom:22px; }
 .topbar h1 { margin:0;font-size:24px;letter-spacing:-.02em; }
 .topbar p { margin:4px 0 0;color:var(--muted); }
+.view { display:none; }
+.view.active { display:block; }
+.toolbar {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  margin-bottom:14px;
+}
+.toolbar-actions { display:flex;align-items:center;gap:8px; }
+.filter-button,.icon-button {
+  border:1px solid var(--border);border-radius:9px;padding:8px 10px;
+  background:rgba(148,163,184,.06);color:var(--muted);cursor:pointer;font:inherit;
+}
+.filter-button.active { color:var(--text);border-color:rgba(96,165,250,.38);background:rgba(96,165,250,.12); }
+.icon-button { white-space:nowrap; }
+.search {
+  width:min(280px,100%);border:1px solid var(--border);border-radius:9px;
+  background:rgba(9,13,24,.55);color:var(--text);padding:9px 11px;font:inherit;
+}
+.search::placeholder { color:var(--muted); }
+.table-wrap { overflow-x:auto; }
+.table-wrap table { min-width:680px; }
+.model-filter { max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.status-ok { color:var(--green); }
+.status-failed { color:var(--red); }
+.routes-table { min-width:760px; }
+.route-id { max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px; }
+.config-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px; }
+.config-card { min-height:190px; }
+.config-card h3 { margin:0 0 12px;font-size:14px; }
+.kv-list { display:grid;gap:8px; }
+.kv-row {
+  display:flex;justify-content:space-between;gap:16px;
+  border-bottom:1px solid rgba(148,163,184,.08);padding-bottom:7px;
+}
+.kv-row:last-child { border-bottom:0;padding-bottom:0; }
+.kv-row span { color:var(--muted); }
+.kv-row strong { text-align:right;font-weight:650;overflow-wrap:anywhere; }
+.profile-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px; }
+.profile-card { border:1px solid var(--border);border-radius:10px;padding:10px;background:rgba(255,255,255,.015); }
+.profile-card strong { display:block;margin-bottom:4px; }
+.profile-card span { color:var(--muted);font-size:12px; }
+.empty-state { color:var(--muted);text-align:center;padding:48px 16px; }
+.hidden { display:none !important; }
 .live {
   display:flex;align-items:center;gap:8px;color:var(--green);font-size:12px;
   border:1px solid rgba(52,211,153,.2);border-radius:999px;padding:7px 10px;
@@ -387,9 +496,9 @@ td { padding:10px 8px;border-bottom:1px solid rgba(148,163,184,.08); }
 .failure strong { color:var(--red); }
 .error-empty { color:var(--muted);text-align:center;padding:24px 8px; }
 canvas { width:100%!important;height:100%!important; }
-@media (max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.middle,.bottom{grid-template-columns:1fr}}
-@media (max-width:760px){.shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto}.nav{grid-template-columns:repeat(4,1fr)}.sidebar-foot{display:none}.main{padding:18px}.kpis{grid-template-columns:1fr 1fr}.card{overflow:hidden}}
-@media (max-width:480px){.kpis{grid-template-columns:1fr}.topbar{align-items:flex-start}.nav{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.middle,.bottom{grid-template-columns:1fr}.config-grid{grid-template-columns:1fr}.profile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto}.nav{grid-template-columns:repeat(4,1fr)}.sidebar-foot{display:none}.main{padding:18px}.kpis{grid-template-columns:1fr 1fr}.card{overflow:hidden}.toolbar{align-items:flex-start}.toolbar-actions{flex-wrap:wrap}.profile-grid{grid-template-columns:1fr}}
+@media (max-width:480px){.kpis{grid-template-columns:1fr}.topbar{align-items:flex-start}.nav{grid-template-columns:repeat(2,1fr)}.toolbar{flex-direction:column}.search{width:100%}}
 </style>
 </head>
 <body>
@@ -409,6 +518,7 @@ canvas { width:100%!important;height:100%!important; }
     <div><h1 id="page-title">System overview</h1><p id="subtitle">Live routing and model health telemetry</p></div>
     <div class="live"><i class="status-dot"></i><span id="live-label">LIVE · 30s</span></div>
   </header>
+  <section id="view-overview" class="view active" aria-labelledby="page-title">
   <section class="grid kpis">
     <article class="card kpi"><div class="kpi-head"><span>Catalog models</span><div class="kpi-icon">◫</div></div><div class="kpi-value" id="catalog-size">{catalog_count}</div><div class="kpi-sub" id="chat-count">{chat_count} chat models</div></article>
     <article class="card kpi"><div class="kpi-head"><span>Healthy models</span><div class="kpi-icon">✓</div></div><div class="kpi-value" id="healthy-count">{healthy_initial}</div><div class="kpi-sub" id="healthy-sub">{healthy_initial} of {total_initial} candidates</div></article>
@@ -422,6 +532,45 @@ canvas { width:100%!important;height:100%!important; }
   <section class="grid bottom">
     <article class="card"><div class="card-head"><h2>Routing leaderboard</h2><span class="muted">ranked by profile</span></div><div style="overflow-x:auto"><table><thead><tr><th>Model</th><th>Profile</th><th>Health</th><th>Prior</th><th>Signal</th></tr></thead>    <tbody id="leaderboard">{leaderboard_initial}</tbody></table></div></article>
     <article class="card"><div class="card-head"><h2>Recent failures</h2><span class="muted">routes</span></div><div class="failure-list" id="failures"><div class="error-empty">No route failures recorded</div></div></article>
+  </section>
+  </section>
+  <section id="view-models" class="view" aria-label="Model pool">
+    <div class="toolbar">
+      <input class="search" id="model-search" type="search" placeholder="Search model, provider, or health" aria-label="Search models">
+      <div class="toolbar-actions" id="model-filters">
+        <button class="filter-button active" type="button" data-health="all">All</button>
+        <button class="filter-button" type="button" data-health="healthy">Healthy</button>
+        <button class="filter-button" type="button" data-health="open">Degraded</button>
+        <button class="filter-button" type="button" data-health="excluded">Excluded</button>
+      </div>
+    </div>
+    <article class="card">
+      <div class="card-head"><h2>Routing model pool</h2><span class="muted" id="model-count">Loading...</span></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Model</th><th>Provider</th><th>Health</th><th>Prior</th><th>Tools</th><th>Vision</th><th>Actions</th></tr></thead>
+        <tbody id="model-table"><tr><td colspan="7" class="empty-state">Loading model pool...</td></tr></tbody>
+      </table></div>
+    </article>
+  </section>
+  <section id="view-routes" class="view" aria-label="Route history">
+    <div class="toolbar">
+      <span class="muted" id="route-count">Loading routes...</span>
+      <button class="icon-button" id="refresh-routes" type="button">Refresh</button>
+    </div>
+    <article class="card">
+      <div class="card-head"><h2>Recent route decisions</h2><span class="muted">in-memory this process</span></div>
+      <div class="table-wrap"><table class="routes-table">
+        <thead><tr><th>Route ID</th><th>Profile</th><th>Selected model</th><th>Leg status</th><th>Outcome</th></tr></thead>
+        <tbody id="route-table"><tr><td colspan="5" class="empty-state">No route decisions recorded</td></tr></tbody>
+      </table></div>
+    </article>
+  </section>
+  <section id="view-settings" class="view" aria-label="Governor settings">
+    <div class="toolbar">
+      <span class="muted">Read-only runtime configuration</span>
+      <button class="icon-button" id="refresh-config" type="button">Refresh</button>
+    </div>
+    <div class="config-grid" id="config-grid"><article class="card empty-state">Loading configuration...</article></div>
   </section>
 </main>
 </div>
@@ -494,11 +643,136 @@ function drawActivity(total){
   ctx.fillStyle="#94a3b8";
   ["-5m","-4m","-3m","-2m","-1m","now"].forEach((label,i)=>ctx.fillText(label,38+i*((rect.width-50)/5),rect.height-8));
 }
-document.querySelectorAll(".nav button").forEach(button=>button.addEventListener("click",()=>{
-  document.querySelectorAll(".nav button").forEach(b=>b.classList.remove("active"));button.classList.add("active");
-  document.getElementById("page-title").textContent=button.textContent==="Overview"?"System overview":button.textContent;
+const tabMeta={
+  overview:{title:"System overview",subtitle:"Live routing and model health telemetry"},
+  models:{title:"Model pool",subtitle:"Catalog coverage, health, priors, and capabilities"},
+  routes:{title:"Route decisions",subtitle:"Recent in-process routing decisions and upstream legs"},
+  settings:{title:"Runtime settings",subtitle:"Non-secret configuration loaded by Governor"}
+};
+let modelRows=[];
+function escapeHtml(value){
+  return String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
+}
+async function renderModels(){
+  try{
+    modelRows=await getJson("/governor/models?profile=coder&task_type=debug");
+    applyModelFilters();
+  }catch(e){
+    document.getElementById("model-table").innerHTML='<tr><td colspan="7" class="empty-state">Model pool unavailable</td></tr>';
+  }
+}
+function applyModelFilters(){
+  const query=(document.getElementById("model-search").value||"").trim().toLowerCase();
+  const active=document.querySelector("#model-filters .filter-button.active");
+  const filter=active?.dataset.health||"all";
+  const filtered=modelRows.filter(m=>{
+    const health=filter==="all"||(filter==="excluded"?m.excluded:filter==="open"?["open","degraded","half_open","cooldown"].includes(m.health):m.health===filter);
+    const haystack=(m.id+" "+m.provider+" "+m.health).toLowerCase();
+    return health&&(!query||haystack.includes(query));
+  });
+  document.getElementById("model-count").textContent=filtered.length+" of "+modelRows.length+" candidates";
+  document.getElementById("model-table").innerHTML=filtered.length?filtered.map(m=>{
+    const pct=Math.round((m.prior||0)*100);
+    return `<tr><td class="model-filter" title="${escapeHtml(m.id)}">${escapeHtml(m.id)}</td><td>${escapeHtml(m.provider)}</td><td><span class="badge ${escapeHtml(m.health)}">${escapeHtml(m.health)}</span></td><td>${pct}%</td><td>${m.capabilities?.tools?"Yes":"No"}</td><td>${m.capabilities?.vision?"Yes":"No"}</td><td><button class="filter-button" type="button" data-probe="${escapeHtml(m.id)}">Probe</button> <button class="filter-button" type="button" data-ban="${escapeHtml(m.id)}">${m.excluded?"Unban":"Ban"}</button></td></tr>`;
+  }).join(""):'<tr><td colspan="7" class="empty-state">No models match these filters</td></tr>';
+}
+async function probeModel(modelId,button){
+  if(!modelId)return;
+  button.disabled=true;
+  button.textContent="Probing...";
+  try{
+    const path="/governor/probe/"+encodeURIComponent(modelId);
+    const response=await fetch(path,{method:"POST"});
+    if(!response.ok)throw new Error(path+" "+response.status);
+    await renderModels();
+  }catch(e){
+    button.disabled=false;
+    button.textContent="Retry";
+  }
+}
+async function toggleBan(modelId,button){
+  if(!modelId)return;
+  const currentlyUnban=button.textContent==="Unban";
+  button.disabled=true;
+  button.textContent=currentlyUnban?"Unbanning...":"Banning...";
+  try{
+    const path=currentlyUnban
+      ? "/governor/models/"+encodeURIComponent(modelId)+"/unban"
+      : "/governor/models/"+encodeURIComponent(modelId)+"/ban";
+    const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:currentlyUnban?undefined:JSON.stringify({reason:"Banned from operations dashboard"})});
+    if(!response.ok)throw new Error(path+" "+response.status);
+    await renderModels();
+  }catch(e){
+    button.disabled=false;
+    button.textContent=currentlyUnban?"Unban":"Ban";
+  }
+}
+async function renderRoutes(){
+  try{
+    const routes=await getJson("/governor/routes");
+    document.getElementById("route-count").textContent=routes.length+" route decision"+(routes.length===1?"":"s");
+    document.getElementById("route-table").innerHTML=routes.length?routes.map(route=>{
+      const legs=route.legs||[];
+      const leg=legs.find(item=>item.leg_role==="primary")||legs[0]||{};
+      const profile=leg.profile||"—";
+      const ok=legs.every(item=>item.ok)&&legs.length>0;
+      return `<tr><td class="route-id" title="${escapeHtml(route.route_id)}">${escapeHtml(route.route_id)}</td><td>${escapeHtml(profile)}</td><td class="model-filter">${escapeHtml(leg.model_id||"—")}</td><td>${escapeHtml(leg.status||"—")}</td><td class="${ok?"status-ok":"status-failed"}">${ok?"Success":"Failure"}</td></tr>`;
+    }).join(""):'<tr><td colspan="5" class="empty-state">No route decisions recorded</td></tr>';
+  }catch(e){
+    document.getElementById("route-table").innerHTML='<tr><td colspan="5" class="empty-state">Route history unavailable</td></tr>';
+  }
+}
+function configRow(label,value){
+  return `<div class="kv-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`;
+}
+async function renderConfig(){
+  try{
+    const cfg=await getJson("/governor/config");
+    const profileCards=Object.entries(cfg.profiles||{}).map(([name,p])=>`<div class="profile-card"><strong>${escapeHtml(name)}</strong><span>${escapeHtml(p.pattern)} · paid ${p.allow_paid?"on":"off"} · tools ${p.requires?.tools?"on":"off"} · vision ${p.requires?.vision?"on":"off"}</span></div>`).join("");
+    document.getElementById("config-grid").innerHTML=`
+      <article class="card config-card"><h3>Server</h3><div class="kv-list">${configRow("Host",cfg.server.host)}${configRow("Port",cfg.server.port)}${configRow("Rewrite model",cfg.server.rewrite_model_field?"enabled":"disabled")}</div></article>
+      <article class="card config-card"><h3>Upstream</h3><div class="kv-list">${configRow("Name",cfg.upstream.name)}${configRow("Base URL",cfg.upstream.base_url)}${configRow("Catalog refresh",cfg.upstream.catalog_refresh_s+"s")}</div></article>
+      <article class="card config-card"><h3>Routing</h3><div class="kv-list">${configRow("TTFT deadline",cfg.routing.ttft_deadline_s+"s")}${configRow("Max fallbacks",cfg.routing.max_fallbacks)}${configRow("Exploration",Math.round(cfg.routing.exploration_rate*100)+"%")}${configRow("Session pin",cfg.routing.session_pin_ttl_s+"s")}</div></article>
+      <article class="card config-card"><h3>Health</h3><div class="kv-list">${configRow("Liveness interval",cfg.health.liveness_interval_s+"s")}${configRow("Active set",cfg.health.active_set_size)}${configRow("Full sweep",cfg.health.full_sweep_interval_s+"s")}${configRow("Sweep concurrency",cfg.health.sweep_concurrency)}</div></article>
+      <article class="card config-card"><h3>Decision</h3><div class="kv-list">${configRow("Enabled",cfg.decision.enabled?"yes":"no")}${configRow("Timeout",cfg.decision.timeout_ms+"ms")}${configRow("Cache TTL",cfg.decision.cache_ttl_s+"s")}${configRow("Confidence",cfg.decision.confidence_threshold)}</div></article>
+      <article class="card config-card"><h3>Profiles</h3><div class="profile-grid">${profileCards||'<span class="muted">None configured</span>'}</div></article>`;
+  }catch(e){
+    document.getElementById("config-grid").innerHTML='<article class="card empty-state">Configuration unavailable</article>';
+  }
+}
+function activateTab(tab){
+  if(!tabMeta[tab])tab="overview";
+  document.querySelectorAll(".nav button").forEach(button=>{
+    const active=button.dataset.tab===tab;
+    button.classList.toggle("active",active);
+    button.setAttribute("aria-current",active?"page":"false");
+  });
+  document.querySelectorAll(".view").forEach(view=>view.classList.toggle("active",view.id==="view-"+tab));
+  document.getElementById("page-title").textContent=tabMeta[tab].title;
+  document.getElementById("subtitle").textContent=tabMeta[tab].subtitle;
+  if(location.hash!=="#"+tab)history.replaceState(null,"","#"+tab);
+  if(tab==="models")renderModels();
+  if(tab==="routes")renderRoutes();
+  if(tab==="settings")renderConfig();
+}
+document.querySelectorAll(".nav button").forEach(button=>button.addEventListener("click",()=>activateTab(button.dataset.tab)));
+document.getElementById("model-search").addEventListener("input",applyModelFilters);
+document.querySelectorAll("#model-filters .filter-button").forEach(button=>button.addEventListener("click",()=>{
+  document.querySelectorAll("#model-filters .filter-button").forEach(b=>b.classList.remove("active"));
+  button.classList.add("active");
+  applyModelFilters();
 }));
+document.getElementById("model-table").addEventListener("click",event=>{
+  const probeButton=event.target.closest("[data-probe]");
+  if(probeButton){probeModel(probeButton.dataset.probe,probeButton);return;}
+  const banButton=event.target.closest("[data-ban]");
+  if(banButton)toggleBan(banButton.dataset.ban,banButton);
+});
+document.getElementById("refresh-routes").addEventListener("click",renderRoutes);
+document.getElementById("refresh-config").addEventListener("click",renderConfig);
+window.addEventListener("hashchange",()=>activateTab(location.hash.slice(1)||"overview"));
 window.addEventListener("resize",()=>refresh());
+activateTab(location.hash.slice(1)||"overview");
 refresh();setInterval(refresh,30000);
 </script>
 </body></html>"""

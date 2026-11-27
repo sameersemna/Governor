@@ -115,6 +115,7 @@ async def chat_completions(
         state.route_legs[route_id].append(
             {
                 "leg_role": "primary",
+                "profile": profile,
                 "model_id": "",
                 "status": "no_candidates",
                 "ok": False,
@@ -174,6 +175,7 @@ async def chat_completions(
         state.route_legs[route_id].append(
             {
                 "leg_role": "primary",
+                "profile": profile,
                 "model_id": primary,
                 "status": "upstream_failed",
                 "ok": False,
@@ -219,6 +221,7 @@ async def chat_completions(
         state.route_legs[route_id].append(
             {
                 "leg_role": "primary",
+                "profile": profile,
                 "model_id": chosen,
                 "status": "ok",
                 "ok": True,
@@ -290,6 +293,7 @@ async def chat_completions(
     state.route_legs[route_id].append(
         {
             "leg_role": "primary",
+            "profile": profile,
             "model_id": chosen,
             "status": "ok",
             "ok": True,
