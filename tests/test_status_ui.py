@@ -40,11 +40,22 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'id="view-overview"' in html
     assert 'id="view-models"' in html
     assert 'id="view-routes"' in html
+    assert 'id="view-requests"' in html
+    assert 'id="view-metrics"' in html
     assert 'id="view-settings"' in html
+    assert 'id="detail-drawer"' in html
+    assert 'id="route-drawer"' in html
+    assert 'id="view-overview" class="view active"' in html
+    assert 'id="view-models" class="view" aria-label="Model pool" aria-hidden="true" inert' in html
+    assert 'id="detail-drawer"' in html
+    assert 'aria-hidden="true" inert' in html
+    assert 'data-tab="requests"' in html
+    assert 'data-tab="metrics"' in html
     assert "activateTab" in html
     assert "location.hash" in html
     assert html.count('<html lang="en">') == 1
     assert html.count("<head>") == 1
     assert 'id="activityChart"' in html
     assert 'fetch("/metrics"' in html
+    assert "String.fromCharCode(10)" in html
     assert "setInterval(refresh,30000)" in html

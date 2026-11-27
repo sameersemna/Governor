@@ -68,6 +68,8 @@ async def test_admin_route_list_and_safe_config(
                 "model_id": "nvidia/test-model",
                 "status": "ok",
                 "ok": True,
+                "attempt": 1,
+                "failure": None,
             }
         ]
         routes = await client.get("/governor/routes")

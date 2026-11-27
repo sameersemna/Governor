@@ -120,11 +120,21 @@ async def test_chat_completion_non_stream_passes_through_headers_and_model(
             },
             headers={"x-governor-session": "test-session"},
         )
+        route = None
+        if response.status_code == 200:
+            route = await client.get(
+                f"/governor/routes/{response.headers['x-governor-route-id']}",
+            )
 
     assert response.status_code in {200, 503}
     if response.status_code == 200:
         assert response.headers["x-governor-model"]
         assert response.headers["x-governor-route-id"]
+        assert route is not None
+        assert route.status_code == 200
+        assert route.json()["legs"][0]["profile"] == "coder"
+        assert route.json()["legs"][0]["attempt"] == 1
+        assert "failure" in route.json()["legs"][0]
 
 
 async def test_chat_completion_streaming_forwards_sse(

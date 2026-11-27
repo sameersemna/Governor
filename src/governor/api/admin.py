@@ -365,7 +365,7 @@ body {
 .shell { min-height: 100vh; display: grid; grid-template-columns: 220px minmax(0, 1fr); }
 .sidebar {
   position: sticky; top: 0; height: 100vh;
-  padding: 24px 16px;
+  display:flex;flex-direction:column;padding:24px 16px;
   border-right: 1px solid var(--border);
   background: rgba(9,13,24,.86);
   backdrop-filter: blur(16px);
@@ -389,7 +389,11 @@ body {
 .nav button:focus-visible,.filter-button:focus-visible,.icon-button:focus-visible {
   outline:2px solid var(--blue);outline-offset:2px;
 }
-.sidebar-foot { position:absolute; bottom:20px; left:16px; right:16px; }
+.nav-label { margin:14px 8px 6px;color:#68778d;text-transform:uppercase;font-size:10px;font-weight:800;letter-spacing:.12em; }
+.nav button .nav-icon { width:18px;display:inline-block;margin-right:6px;color:var(--muted);text-align:center; }
+.nav button.active .nav-icon { color:var(--blue); }
+.sidebar-foot { margin-top:auto;padding-top:16px; }
+.nav { min-height:0;overflow-y:auto;padding-bottom:16px; }
 .status-pill {
   display:flex;align-items:center;gap:8px;padding:10px;border:1px solid var(--border);
   border-radius:10px;color:var(--muted);
@@ -406,6 +410,11 @@ body {
   margin-bottom:14px;
 }
 .toolbar-actions { display:flex;align-items:center;gap:8px; }
+.time-window { display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px; }
+.time-window select {
+  border:1px solid var(--border);border-radius:8px;background:#0d1423;color:var(--text);
+  padding:8px 28px 8px 9px;font:inherit;
+}
 .filter-button,.icon-button {
   border:1px solid var(--border);border-radius:9px;padding:8px 10px;
   background:rgba(148,163,184,.06);color:var(--muted);cursor:pointer;font:inherit;
@@ -420,6 +429,11 @@ body {
 .table-wrap { overflow-x:auto; }
 .table-wrap table { min-width:680px; }
 .model-filter { max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.row-link {
+  border:0;padding:0;background:transparent;color:var(--text);font:inherit;font-weight:700;
+  cursor:pointer;text-align:left;
+}
+.row-link:hover { color:var(--blue);text-decoration:underline;text-underline-offset:3px; }
 .status-ok { color:var(--green); }
 .status-failed { color:var(--red); }
 .routes-table { min-width:760px; }
@@ -439,6 +453,43 @@ body {
 .profile-card { border:1px solid var(--border);border-radius:10px;padding:10px;background:rgba(255,255,255,.015); }
 .profile-card strong { display:block;margin-bottom:4px; }
 .profile-card span { color:var(--muted);font-size:12px; }
+.detail-drawer {
+  position:fixed;z-index:20;top:0;right:0;bottom:0;width:min(520px,92vw);
+  background:#0d1423;border-left:1px solid var(--border);
+  box-shadow:-24px 0 80px rgba(0,0,0,.38);padding:20px;
+  transform:translateX(102%);transition:transform 180ms ease;overflow-y:auto;
+}
+.detail-drawer.open { transform:translateX(0); }
+.drawer-head { display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:18px; }
+.drawer-head h2 { margin:0;overflow-wrap:anywhere;font-size:18px; }
+.drawer-head .icon-button { flex:none; }
+.detail-section { border-top:1px solid var(--border);padding:16px 0; }
+.detail-section h3 { margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted); }
+.detail-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px; }
+.detail-stat { border:1px solid var(--border);border-radius:9px;padding:10px;background:rgba(255,255,255,.018); }
+.detail-stat span { display:block;color:var(--muted);font-size:11px;margin-bottom:3px; }
+.detail-stat strong { font-size:13px;overflow-wrap:anywhere; }
+.attempt-list { display:grid;gap:8px; }
+.attempt {
+  display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:9px;
+  border:1px solid var(--border);border-radius:10px;padding:10px;
+}
+.attempt-number {
+  width:26px;height:26px;border-radius:50%;display:grid;place-items:center;
+  background:rgba(96,165,250,.12);color:var(--blue);font-size:11px;font-weight:800;
+}
+.attempt.success { border-color:rgba(52,211,153,.24); }
+.attempt.failure { border-color:rgba(251,113,133,.24); }
+.attempt strong { display:block;overflow-wrap:anywhere;font-size:12px; }
+.attempt small { color:var(--muted); }
+.metric-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px; }
+.metric-card { min-height:150px; }
+.metric-card h3 { margin:0 0 8px;font-size:13px; }
+.metric-value { font-size:26px;font-weight:750;letter-spacing:-.03em;margin:8px 0 4px; }
+.metric-sample { color:var(--muted);font-size:11px;overflow-wrap:anywhere; }
+.request-toolbar { display:flex;gap:8px;align-items:center;flex-wrap:wrap; }
+.request-toolbar .search { flex:1 1 260px; }
+.data-freshness { color:var(--muted);font-size:11px; }
 .empty-state { color:var(--muted);text-align:center;padding:48px 16px; }
 .hidden { display:none !important; }
 .live {
@@ -496,29 +547,43 @@ td { padding:10px 8px;border-bottom:1px solid rgba(148,163,184,.08); }
 .failure strong { color:var(--red); }
 .error-empty { color:var(--muted);text-align:center;padding:24px 8px; }
 canvas { width:100%!important;height:100%!important; }
-@media (max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.middle,.bottom{grid-template-columns:1fr}.config-grid{grid-template-columns:1fr}.profile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:760px){.shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto}.nav{grid-template-columns:repeat(4,1fr)}.sidebar-foot{display:none}.main{padding:18px}.kpis{grid-template-columns:1fr 1fr}.card{overflow:hidden}.toolbar{align-items:flex-start}.toolbar-actions{flex-wrap:wrap}.profile-grid{grid-template-columns:1fr}}
-@media (max-width:480px){.kpis{grid-template-columns:1fr}.topbar{align-items:flex-start}.nav{grid-template-columns:repeat(2,1fr)}.toolbar{flex-direction:column}.search{width:100%}}
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.middle,.bottom{grid-template-columns:1fr}.config-grid{grid-template-columns:1fr}.profile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto;display:block}.nav{display:grid;grid-template-columns:repeat(3,1fr);max-height:none;overflow:visible;padding-bottom:0}.nav-label{display:none}.sidebar-foot{display:none}.main{padding:18px}.kpis{grid-template-columns:1fr 1fr}.card{overflow:hidden}.toolbar{align-items:flex-start}.toolbar-actions{flex-wrap:wrap}.profile-grid{grid-template-columns:1fr}.metric-grid{grid-template-columns:1fr}.topbar{gap:12px}.time-window{display:none}}
+@media (max-width:480px){.kpis{grid-template-columns:1fr}.topbar{align-items:flex-start}.nav{grid-template-columns:repeat(2,1fr)}.toolbar{flex-direction:column}.search{width:100%}.detail-grid{grid-template-columns:1fr}.detail-drawer{width:100vw}.live{display:none}}
 </style>
 </head>
 <body>
 <div class="shell">
 <aside class="sidebar">
   <div class="brand"><div class="brand-mark">G</div><div><strong>Governor</strong><span>Model routing</span></div></div>
-  <nav class="nav">
-    <button class="active" data-tab="overview">Overview</button>
-    <button data-tab="models">Models</button>
-    <button data-tab="routes">Routes</button>
-    <button data-tab="settings">Settings</button>
+  <nav class="nav" aria-label="Governor dashboard">
+    <div class="nav-label">Monitor</div>
+    <button class="active" data-tab="overview"><span class="nav-icon">⌂</span>Overview</button>
+    <button data-tab="models"><span class="nav-icon">◫</span>Models</button>
+    <button data-tab="routes"><span class="nav-icon">↗</span>Routes</button>
+    <button data-tab="requests"><span class="nav-icon">≡</span>Requests</button>
+    <div class="nav-label">Manage</div>
+    <button data-tab="metrics"><span class="nav-icon">⌁</span>Metrics</button>
+    <button data-tab="settings"><span class="nav-icon">⚙</span>Settings</button>
   </nav>
   <div class="sidebar-foot"><div class="status-pill"><i class="status-dot"></i><span id="upstream-short">Upstream: checking...</span></div></div>
 </aside>
 <main class="main">
   <header class="topbar">
     <div><h1 id="page-title">System overview</h1><p id="subtitle">Live routing and model health telemetry</p></div>
-    <div class="live"><i class="status-dot"></i><span id="live-label">LIVE · 30s</span></div>
+    <div class="toolbar-actions">
+      <label class="time-window">Window
+        <select id="time-window" aria-label="Telemetry time window">
+          <option value="15m">Last 15m</option>
+          <option value="1h" selected>Last 1h</option>
+          <option value="24h">Last 24h</option>
+        </select>
+      </label>
+      <button class="icon-button" id="refresh-page" type="button">↻ Refresh</button>
+      <div class="live"><i class="status-dot"></i><span id="live-label">LIVE · 30s</span></div>
+    </div>
   </header>
-  <section id="view-overview" class="view active" aria-labelledby="page-title">
+  <section id="view-overview" class="view active" aria-labelledby="page-title" aria-hidden="false">
   <section class="grid kpis">
     <article class="card kpi"><div class="kpi-head"><span>Catalog models</span><div class="kpi-icon">◫</div></div><div class="kpi-value" id="catalog-size">{catalog_count}</div><div class="kpi-sub" id="chat-count">{chat_count} chat models</div></article>
     <article class="card kpi"><div class="kpi-head"><span>Healthy models</span><div class="kpi-icon">✓</div></div><div class="kpi-value" id="healthy-count">{healthy_initial}</div><div class="kpi-sub" id="healthy-sub">{healthy_initial} of {total_initial} candidates</div></article>
@@ -534,7 +599,7 @@ canvas { width:100%!important;height:100%!important; }
     <article class="card"><div class="card-head"><h2>Recent failures</h2><span class="muted">routes</span></div><div class="failure-list" id="failures"><div class="error-empty">No route failures recorded</div></div></article>
   </section>
   </section>
-  <section id="view-models" class="view" aria-label="Model pool">
+  <section id="view-models" class="view" aria-label="Model pool" aria-hidden="true" inert>
     <div class="toolbar">
       <input class="search" id="model-search" type="search" placeholder="Search model, provider, or health" aria-label="Search models">
       <div class="toolbar-actions" id="model-filters">
@@ -552,7 +617,7 @@ canvas { width:100%!important;height:100%!important; }
       </table></div>
     </article>
   </section>
-  <section id="view-routes" class="view" aria-label="Route history">
+  <section id="view-routes" class="view" aria-label="Route history" aria-hidden="true" inert>
     <div class="toolbar">
       <span class="muted" id="route-count">Loading routes...</span>
       <button class="icon-button" id="refresh-routes" type="button">Refresh</button>
@@ -565,7 +630,44 @@ canvas { width:100%!important;height:100%!important; }
       </table></div>
     </article>
   </section>
-  <section id="view-settings" class="view" aria-label="Governor settings">
+  <section id="view-requests" class="view" aria-label="Request logs" aria-hidden="true" inert>
+    <div class="request-toolbar toolbar">
+      <input class="search" id="request-search" type="search" placeholder="Search route, profile, model, or status" aria-label="Search requests">
+      <select class="time-window" id="request-profile" aria-label="Filter request profile">
+        <option value="all">All profiles</option>
+        <option value="coder">coder</option>
+        <option value="coder-high">coder-high</option>
+        <option value="vision">vision</option>
+      </select>
+      <span class="data-freshness" id="request-freshness">Live in-process data</span>
+    </div>
+    <article class="card">
+      <div class="card-head"><h2>Request log</h2><span class="muted" id="request-count">Loading requests...</span></div>
+      <div class="table-wrap"><table class="routes-table">
+        <thead><tr><th>Time</th><th>Route ID</th><th>Profile</th><th>Selected model</th><th>Attempts</th><th>Outcome</th></tr></thead>
+        <tbody id="request-table"><tr><td colspan="6" class="empty-state">No request records in this process</td></tr></tbody>
+      </table></div>
+    </article>
+  </section>
+  <section id="view-metrics" class="view" aria-label="Prometheus metrics" aria-hidden="true" inert>
+    <div class="toolbar">
+      <span class="muted">Prometheus-backed route and model telemetry</span>
+      <button class="icon-button" id="refresh-metrics" type="button">Refresh</button>
+    </div>
+    <div class="metric-grid" id="metric-grid">
+      <article class="card metric-card"><h3>Requests</h3><div class="metric-value" id="metric-request-total">—</div><div class="metric-sample">Governor request outcomes</div></article>
+      <article class="card metric-card"><h3>Fallbacks</h3><div class="metric-value" id="metric-fallback-total">—</div><div class="metric-sample">Fallback count</div></article>
+      <article class="card metric-card"><h3>Healthy candidates</h3><div class="metric-value" id="metric-health-total">—</div><div class="metric-sample">Current coder profile</div></article>
+    </div>
+    <article class="card" style="margin-top:14px">
+      <div class="card-head"><h2>Metric breakdown</h2><span class="muted" id="metric-freshness">Waiting for scrape</span></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Metric</th><th>Labels</th><th>Value</th><th>Status</th></tr></thead>
+        <tbody id="metric-table"><tr><td colspan="4" class="empty-state">Loading metrics...</td></tr></tbody>
+      </table></div>
+    </article>
+  </section>
+  <section id="view-settings" class="view" aria-label="Governor settings" aria-hidden="true" inert>
     <div class="toolbar">
       <span class="muted">Read-only runtime configuration</span>
       <button class="icon-button" id="refresh-config" type="button">Refresh</button>
@@ -573,6 +675,14 @@ canvas { width:100%!important;height:100%!important; }
     <div class="config-grid" id="config-grid"><article class="card empty-state">Loading configuration...</article></div>
   </section>
 </main>
+<aside class="detail-drawer" id="detail-drawer" role="dialog" aria-modal="true" aria-label="Model details" aria-hidden="true" inert>
+  <div class="drawer-head"><div><h2 id="detail-title">Model details</h2><span class="muted" id="detail-subtitle"></span></div><button class="icon-button" id="close-detail" type="button" aria-label="Close model details">Close</button></div>
+  <div id="detail-content"></div>
+</aside>
+<aside class="detail-drawer" id="route-drawer" role="dialog" aria-modal="true" aria-label="Route details" aria-hidden="true" inert>
+  <div class="drawer-head"><div><h2 id="route-detail-title">Route details</h2><span class="muted" id="route-detail-subtitle"></span></div><button class="icon-button" id="close-route" type="button" aria-label="Close route details">Close</button></div>
+  <div id="route-detail-content"></div>
+</aside>
 </div>
 <script>
 const state={chart:null,profile:"coder"};
@@ -647,6 +757,8 @@ const tabMeta={
   overview:{title:"System overview",subtitle:"Live routing and model health telemetry"},
   models:{title:"Model pool",subtitle:"Catalog coverage, health, priors, and capabilities"},
   routes:{title:"Route decisions",subtitle:"Recent in-process routing decisions and upstream legs"},
+  requests:{title:"Request logs",subtitle:"In-process request records and route outcomes"},
+  metrics:{title:"Prometheus metrics",subtitle:"Traffic, fallbacks, health and scrape freshness"},
   settings:{title:"Runtime settings",subtitle:"Non-secret configuration loaded by Governor"}
 };
 let modelRows=[];
@@ -673,7 +785,7 @@ function applyModelFilters(){
   document.getElementById("model-count").textContent=filtered.length+" of "+modelRows.length+" candidates";
   document.getElementById("model-table").innerHTML=filtered.length?filtered.map(m=>{
     const pct=Math.round((m.prior||0)*100);
-    return `<tr><td class="model-filter" title="${escapeHtml(m.id)}">${escapeHtml(m.id)}</td><td>${escapeHtml(m.provider)}</td><td><span class="badge ${escapeHtml(m.health)}">${escapeHtml(m.health)}</span></td><td>${pct}%</td><td>${m.capabilities?.tools?"Yes":"No"}</td><td>${m.capabilities?.vision?"Yes":"No"}</td><td><button class="filter-button" type="button" data-probe="${escapeHtml(m.id)}">Probe</button> <button class="filter-button" type="button" data-ban="${escapeHtml(m.id)}">${m.excluded?"Unban":"Ban"}</button></td></tr>`;
+    return `<tr data-model="${escapeHtml(m.id)}"><td class="model-filter" title="${escapeHtml(m.id)}"><button class="row-link" type="button" data-detail="${escapeHtml(m.id)}">${escapeHtml(m.id)}</button></td><td>${escapeHtml(m.provider)}</td><td><span class="badge ${escapeHtml(m.health)}">${escapeHtml(m.health)}</span></td><td>${pct}%</td><td>${m.capabilities?.tools?"Yes":"No"}</td><td>${m.capabilities?.vision?"Yes":"No"}</td><td><button class="filter-button" type="button" data-probe="${escapeHtml(m.id)}" title="Run a liveness probe">Probe</button> <button class="filter-button" type="button" data-ban="${escapeHtml(m.id)}">${m.excluded?"Unban":"Ban"}</button></td></tr>`;
   }).join(""):'<tr><td colspan="7" class="empty-state">No models match these filters</td></tr>';
 }
 async function probeModel(modelId,button){
@@ -707,23 +819,127 @@ async function toggleBan(modelId,button){
     button.textContent=currentlyUnban?"Unban":"Ban";
   }
 }
+async function openModelDetail(modelId){
+  const drawer=document.getElementById("detail-drawer");
+  drawer.removeAttribute("inert");
+  document.getElementById("detail-title").textContent=modelId;
+  document.getElementById("detail-subtitle").textContent="Model details";
+  document.getElementById("detail-content").innerHTML='<div class="empty-state">Loading model detail...</div>';
+  drawer.classList.add("open");
+  drawer.setAttribute("aria-hidden","false");
+  try{
+    const detail=await getJson("/governor/models/"+encodeURIComponent(modelId));
+    const ranked=modelRows.find(item=>item.id===modelId);
+    document.getElementById("detail-subtitle").textContent=detail.provider+" · "+detail.cls+" · "+detail.tier;
+    document.getElementById("detail-content").innerHTML=`
+      <div class="detail-section"><h3>Routing state</h3><div class="detail-grid">
+        ${detailStat("Health",detail.health)}
+        ${detailStat("Priority prior",ranked?Math.round((ranked.prior||0)*100)+"%":"Unavailable")}
+        ${detailStat("Excluded",detail.excluded?"Yes":"No")}
+        ${detailStat("Provider",detail.provider)}
+      </div></div>
+      <div class="detail-section"><h3>Model capacity</h3><div class="detail-grid">
+        ${detailStat("Context",formatNumber(detail.context_window)+" tokens")}
+        ${detailStat("Max output",detail.max_output?formatNumber(detail.max_output)+" tokens":"Not reported")}
+        ${detailStat("Tools",detail.verified.tools===null?"Unverified":detail.verified.tools?"Verified":"No")}
+        ${detailStat("Vision",detail.verified.vision===null?"Unverified":detail.verified.vision?"Verified":"No")}
+      </div></div>
+      <div class="detail-section"><h3>Declared capabilities</h3><div class="detail-grid">
+        ${detailStat("Tools declared",detail.declared.tools?"Yes":"No")}
+        ${detailStat("Vision declared",detail.declared.vision?"Yes":"No")}
+        ${detailStat("Family",detail.family)}
+        ${detailStat("Owned by",detail.owned_by||"Unknown")}
+      </div></div>`;
+  }catch(e){
+    document.getElementById("detail-content").innerHTML='<div class="empty-state">Model detail unavailable</div>';
+  }
+}
+function detailStat(label,value){
+  return `<div class="detail-stat"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`;
+}
+function formatNumber(value){
+  const number=Number(value);
+  return Number.isFinite(number)?number.toLocaleString():String(value??"Unknown");
+}
+function closeDrawers(){
+  for(const id of ["detail-drawer","route-drawer"]){
+    const drawer=document.getElementById(id);
+    drawer.classList.remove("open");
+    drawer.setAttribute("aria-hidden","true");
+    drawer.setAttribute("inert","");
+  }
+}
 async function renderRoutes(){
   try{
     const routes=await getJson("/governor/routes");
     document.getElementById("route-count").textContent=routes.length+" route decision"+(routes.length===1?"":"s");
     document.getElementById("route-table").innerHTML=routes.length?routes.map(route=>{
       const legs=route.legs||[];
-      const leg=legs.find(item=>item.leg_role==="primary")||legs[0]||{};
+      const leg=[...legs].reverse().find(item=>item.leg_role==="primary"||item.leg_role==="fallback")||legs[0]||{};
       const profile=leg.profile||"—";
-      const ok=legs.every(item=>item.ok)&&legs.length>0;
-      return `<tr><td class="route-id" title="${escapeHtml(route.route_id)}">${escapeHtml(route.route_id)}</td><td>${escapeHtml(profile)}</td><td class="model-filter">${escapeHtml(leg.model_id||"—")}</td><td>${escapeHtml(leg.status||"—")}</td><td class="${ok?"status-ok":"status-failed"}">${ok?"Success":"Failure"}</td></tr>`;
+      const ok=leg.ok===true;
+      return `<tr><td class="route-id" title="${escapeHtml(route.route_id)}"><button class="row-link" type="button" data-route="${escapeHtml(route.route_id)}">${escapeHtml(route.route_id)}</button></td><td>${escapeHtml(profile)}</td><td class="model-filter">${escapeHtml(leg.model_id||"—")}</td><td>${escapeHtml(leg.status||"—")}</td><td class="${ok?"status-ok":"status-failed"}">${ok?"Success":"Failure"}</td></tr>`;
     }).join(""):'<tr><td colspan="5" class="empty-state">No route decisions recorded</td></tr>';
+    renderRequests(routes);
   }catch(e){
     document.getElementById("route-table").innerHTML='<tr><td colspan="5" class="empty-state">Route history unavailable</td></tr>';
   }
 }
 function configRow(label,value){
   return `<div class="kv-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`;
+}
+async function openRouteDetail(routeId){
+  const drawer=document.getElementById("route-drawer");
+  drawer.removeAttribute("inert");
+  document.getElementById("route-detail-title").textContent=routeId;
+  document.getElementById("route-detail-subtitle").textContent="Routing attempt timeline";
+  drawer.classList.add("open");
+  drawer.setAttribute("aria-hidden","false");
+  try{
+    const route=await getJson("/governor/routes/"+encodeURIComponent(routeId));
+    const legs=route.legs||[];
+    const profile=legs.find(item=>item.profile)?.profile||"Unknown";
+    const finalLeg=[...legs].reverse().find(item=>item.leg_role==="primary"||item.leg_role==="fallback")||legs[0]||{};
+    const ok=finalLeg.ok===true;
+    const attempts=legs.length?legs.map(leg=>{
+      const success=leg.ok===true;
+      return `<div class="attempt ${success?"success":"failure"}"><div class="attempt-number">${escapeHtml(leg.attempt||1)}</div><div><strong>${escapeHtml(leg.model_id||"No model selected")}</strong><small>${escapeHtml(leg.status||"unknown")}${leg.failure?` · ${escapeHtml(leg.failure)}`:""}</small></div><span class="${success?"status-ok":"status-failed"}">${success?"OK":"Failed"}</span></div>`;
+    }).join(""):'<div class="empty-state">No attempts recorded</div>';
+    document.getElementById("route-detail-content").innerHTML=`
+      <div class="detail-section"><h3>Outcome</h3><div class="detail-grid">
+        ${detailStat("Profile",profile)}
+        ${detailStat("Result",ok?"Success":"Failure")}
+        ${detailStat("Leg count",legs.length)}
+        ${detailStat("Pattern",legs.length&&legs.some(item=>item.status==="upstream_failed")?"Fallback-capable":"Single/unknown")}
+      </div></div>
+      <div class="detail-section"><h3>Attempt waterfall</h3><div class="attempt-list">${attempts}</div></div>`;
+  }catch(e){
+    document.getElementById("route-detail-content").innerHTML='<div class="empty-state">Route detail unavailable</div>';
+  }
+}
+let routeRows=[];
+function renderRequests(routes){
+  routeRows=routes||[];
+  applyRequestFilters();
+}
+function applyRequestFilters(){
+  const query=(document.getElementById("request-search")?.value||"").trim().toLowerCase();
+  const profile=document.getElementById("request-profile")?.value||"all";
+  const filtered=routeRows.filter(route=>{
+    const legs=route.legs||[];
+    const leg=[...legs].reverse().find(item=>item.leg_role==="primary"||item.leg_role==="fallback")||legs[0]||{};
+    const routeProfile=leg.profile||"";
+    const haystack=(route.route_id+" "+routeProfile+" "+leg.model_id+" "+leg.status).toLowerCase();
+    return (profile==="all"||routeProfile===profile)&&(!query||haystack.includes(query));
+  });
+  document.getElementById("request-count").textContent=filtered.length+" matching request"+(filtered.length===1?"":"s");
+  document.getElementById("request-table").innerHTML=filtered.length?filtered.map(route=>{
+    const legs=route.legs||[];
+    const leg=[...legs].reverse().find(item=>item.leg_role==="primary"||item.leg_role==="fallback")||legs[0]||{};
+    const ok=leg.ok===true;
+    return `<tr><td>Live</td><td class="route-id"><button class="row-link" type="button" data-route="${escapeHtml(route.route_id)}">${escapeHtml(route.route_id)}</button></td><td>${escapeHtml(leg.profile||"—")}</td><td class="model-filter">${escapeHtml(leg.model_id||"—")}</td><td>${legs.length}</td><td class="${ok?"status-ok":"status-failed"}">${ok?"Success":"Failure"}</td></tr>`;
+  }).join(""):'<tr><td colspan="6" class="empty-state">No requests match these filters</td></tr>';
+  document.getElementById("request-freshness").textContent="Live in-process data";
 }
 async function renderConfig(){
   try{
@@ -740,19 +956,59 @@ async function renderConfig(){
     document.getElementById("config-grid").innerHTML='<article class="card empty-state">Configuration unavailable</article>';
   }
 }
+async function renderMetrics(){
+  try{
+    const text=await fetch("/metrics",{cache:"no-store"}).then(r=>{
+      if(!r.ok)throw new Error("metrics "+r.status);
+      return r.text();
+    });
+    const lines=text.split(String.fromCharCode(10)).filter(line=>line&&!line.startsWith("#"));
+    const parsed=lines.map(line=>{
+      const match=line.match(/^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\\{([^}]*)\\})?\\s+([^\\s]+)/);
+      return match?{name:match[1],labels:match[2]||"—",value:match[3]}:null;
+    }).filter(Boolean);
+    const requestRows=parsed.filter(row=>row.name==="governor_requests_total");
+    const fallbackRows=parsed.filter(row=>row.name==="governor_fallbacks_total");
+    const requestTotal=requestRows.reduce((sum,row)=>sum+(Number(row.value)||0),0);
+    const fallbackTotal=fallbackRows.reduce((sum,row)=>sum+(Number(row.value)||0),0);
+    document.getElementById("metric-request-total").textContent=formatNumber(requestTotal);
+    document.getElementById("metric-fallback-total").textContent=formatNumber(fallbackTotal);
+    const ranked=modelRows.length?modelRows:await getJson("/governor/models?profile=coder&task_type=debug");
+    const healthy=ranked.filter(item=>item.health==="healthy").length;
+    document.getElementById("metric-health-total").textContent=healthy;
+    const important=parsed.filter(row=>["governor_requests_total","governor_fallbacks_total","governor_ttft_seconds","governor_model_state"].some(name=>row.name===name||row.name.startsWith(name+"_"))).slice(0,100);
+    document.getElementById("metric-freshness").textContent=new Date().toLocaleTimeString()+" scrape";
+    document.getElementById("metric-table").innerHTML=important.length?important.map(row=>{
+      const status=row.name.includes("_state")?"Gauge":row.name.includes("_seconds")?"Histogram":row.name.includes("_total")?"Counter":"Metric";
+      return `<tr><td>${escapeHtml(row.name)}</td><td>${escapeHtml(row.labels)}</td><td>${escapeHtml(row.value)}</td><td>${status}</td></tr>`;
+    }).join(""):'<tr><td colspan="4" class="empty-state">No Governor metrics exposed</td></tr>';
+  }catch(e){
+    document.getElementById("metric-freshness").textContent="Scrape unavailable";
+    document.getElementById("metric-table").innerHTML='<tr><td colspan="4" class="empty-state">Metrics unavailable</td></tr>';
+  }
+}
 function activateTab(tab){
   if(!tabMeta[tab])tab="overview";
   document.querySelectorAll(".nav button").forEach(button=>{
     const active=button.dataset.tab===tab;
     button.classList.toggle("active",active);
     button.setAttribute("aria-current",active?"page":"false");
+    button.setAttribute("aria-controls","view-"+button.dataset.tab);
   });
-  document.querySelectorAll(".view").forEach(view=>view.classList.toggle("active",view.id==="view-"+tab));
+  document.querySelectorAll(".view").forEach(view=>{
+    const active=view.id==="view-"+tab;
+    view.classList.toggle("active",active);
+    view.setAttribute("aria-hidden",active?"false":"true");
+    if(active)view.removeAttribute("inert");
+    else view.setAttribute("inert","");
+  });
   document.getElementById("page-title").textContent=tabMeta[tab].title;
   document.getElementById("subtitle").textContent=tabMeta[tab].subtitle;
   if(location.hash!=="#"+tab)history.replaceState(null,"","#"+tab);
   if(tab==="models")renderModels();
   if(tab==="routes")renderRoutes();
+  if(tab==="requests")renderRoutes();
+  if(tab==="metrics")renderMetrics();
   if(tab==="settings")renderConfig();
 }
 document.querySelectorAll(".nav button").forEach(button=>button.addEventListener("click",()=>activateTab(button.dataset.tab)));
@@ -763,13 +1019,34 @@ document.querySelectorAll("#model-filters .filter-button").forEach(button=>butto
   applyModelFilters();
 }));
 document.getElementById("model-table").addEventListener("click",event=>{
+  const detailButton=event.target.closest("[data-detail]");
+  if(detailButton){openModelDetail(detailButton.dataset.detail);return;}
   const probeButton=event.target.closest("[data-probe]");
   if(probeButton){probeModel(probeButton.dataset.probe,probeButton);return;}
   const banButton=event.target.closest("[data-ban]");
   if(banButton)toggleBan(banButton.dataset.ban,banButton);
 });
+document.getElementById("route-table").addEventListener("click",event=>{
+  const routeButton=event.target.closest("[data-route]");
+  if(routeButton)openRouteDetail(routeButton.dataset.route);
+});
+document.getElementById("request-table").addEventListener("click",event=>{
+  const routeButton=event.target.closest("[data-route]");
+  if(routeButton)openRouteDetail(routeButton.dataset.route);
+});
+document.getElementById("request-search").addEventListener("input",applyRequestFilters);
+document.getElementById("request-profile").addEventListener("change",applyRequestFilters);
+document.getElementById("close-detail").addEventListener("click",closeDrawers);
+document.getElementById("close-route").addEventListener("click",closeDrawers);
+document.addEventListener("keydown",event=>{if(event.key==="Escape")closeDrawers();});
 document.getElementById("refresh-routes").addEventListener("click",renderRoutes);
 document.getElementById("refresh-config").addEventListener("click",renderConfig);
+document.getElementById("refresh-metrics").addEventListener("click",renderMetrics);
+document.getElementById("refresh-page").addEventListener("click",()=>{
+  refresh();
+  const tab=location.hash.slice(1)||"overview";
+  activateTab(tab);
+});
 window.addEventListener("hashchange",()=>activateTab(location.hash.slice(1)||"overview"));
 window.addEventListener("resize",()=>refresh());
 activateTab(location.hash.slice(1)||"overview");

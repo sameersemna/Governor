@@ -119,6 +119,8 @@ async def chat_completions(
                 "model_id": "",
                 "status": "no_candidates",
                 "ok": False,
+                "attempt": 0,
+                "failure": "no_candidates",
             }
         )
         REQUESTS_TOTAL.labels(profile=profile, model="", outcome="no_candidates").inc()
@@ -172,15 +174,23 @@ async def chat_completions(
                 client_retry=client_retry,
             )
         )
-        state.route_legs[route_id].append(
-            {
-                "leg_role": "primary",
-                "profile": profile,
-                "model_id": primary,
-                "status": "upstream_failed",
-                "ok": False,
-            }
-        )
+        attempted_models = [
+            primary,
+            *[model_id for model_id in fallbacks if model_id in result.failures],
+        ]
+        for attempt, model_id in enumerate(attempted_models, start=1):
+            failure = result.failures.get(model_id)
+            state.route_legs[route_id].append(
+                {
+                    "leg_role": "fallback" if attempt > 1 else "primary",
+                    "profile": profile,
+                    "model_id": model_id,
+                    "status": "upstream_failed",
+                    "ok": False,
+                    "attempt": attempt,
+                    "failure": failure.value if failure is not None else result.error_code,
+                }
+            )
         REQUESTS_TOTAL.labels(
             profile=profile,
             model=primary,
@@ -218,13 +228,31 @@ async def chat_completions(
 
     if upstream_body.get("stream") is True:
         chunks = result.chunks
+        for attempt, failed_model in enumerate(
+            [model_id for model_id in [primary, *fallbacks] if model_id in result.failures],
+            start=1,
+        ):
+            failure = result.failures.get(failed_model)
+            state.route_legs[route_id].append(
+                {
+                    "leg_role": "fallback" if failed_model != primary else "primary",
+                    "profile": profile,
+                    "model_id": failed_model,
+                    "status": "upstream_failed",
+                    "ok": False,
+                    "attempt": attempt,
+                    "failure": failure.value if failure is not None else None,
+                }
+            )
         state.route_legs[route_id].append(
             {
-                "leg_role": "primary",
+                "leg_role": "fallback" if chosen != primary else "primary",
                 "profile": profile,
                 "model_id": chosen,
                 "status": "ok",
                 "ok": True,
+                "attempt": len(result.failures) + 1,
+                "failure": None,
             }
         )
 
@@ -290,13 +318,31 @@ async def chat_completions(
             client_retry=client_retry,
         )
     )
+    for attempt, failed_model in enumerate(
+        [model_id for model_id in [primary, *fallbacks] if model_id in result.failures],
+        start=1,
+    ):
+        failure = result.failures.get(failed_model)
+        state.route_legs[route_id].append(
+            {
+                "leg_role": "fallback" if failed_model != primary else "primary",
+                "profile": profile,
+                "model_id": failed_model,
+                "status": "upstream_failed",
+                "ok": False,
+                "attempt": attempt,
+                "failure": failure.value if failure is not None else None,
+            }
+        )
     state.route_legs[route_id].append(
         {
-            "leg_role": "primary",
+            "leg_role": "fallback" if chosen != primary else "primary",
             "profile": profile,
             "model_id": chosen,
             "status": "ok",
             "ok": True,
+            "attempt": len(result.failures) + 1,
+            "failure": None,
         }
     )
     REQUESTS_TOTAL.labels(profile=profile, model=chosen, outcome="ok").inc()

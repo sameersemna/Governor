@@ -47,7 +47,9 @@ Governor admin and Prometheus endpoints every 30 seconds and requires no build s
 Use the sidebar to open dedicated views:
 
 - **Models**: searchable/rankable chat pool with health, priors, capabilities, probes, and ban controls
-- **Routes**: recent in-process route decisions and selected upstream legs
+- **Routes**: recent in-process route decisions with ordered upstream attempt timelines
+- **Requests**: filterable in-process request log with route IDs and outcome details
+- **Metrics**: Prometheus-backed request, fallback, TTFT, and model-state metric breakdown
 - **Settings**: read-only server, upstream, routing, health, decision, and profile configuration
 
 ## Day-to-day
