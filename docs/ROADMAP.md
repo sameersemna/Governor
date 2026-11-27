@@ -90,13 +90,13 @@ when individual upstream models are down.
 
 ## Open questions
 
-Copilot: do not guess these — leave `TODO(question):` and continue.
+Pragmatic policy defaults approved for implementation; real-world billing metadata is still
+unverified and remains separate from these policy choices.
 
-1. **Which provider prefixes cost real money?** Config assumes only `cl` is paid. Are `kc`,
-   `cu`, `kimchi`, `oc`, `mmf`, `agnes` free/subscription?
-2. **Paid fallback for `coder`:** if no free model is healthy, may `coder` use paid models,
-   or return 503?
-3. **Auth:** keep Governor open on the LAN like Headroom, or require `GOVERNOR_API_KEYS`?
-4. **Port:** 20140 OK on zidan?
-5. **Combos as last resort:** should 9Router `free-*` combos be allowed as the final fallback
-   when every concrete candidate is unhealthy? (Default: no, ADR-0004.)
+1. **Which provider prefixes cost real money?** Pragmatic default: `cl` is assumed paid;
+   `kc`, `cu`, `kimchi`, `oc`, `mmf`, and `agnes` remain free until billing is verified.
+2. **Paid fallback for `coder`:** resolved as no paid fallback; return 503 if no free model
+   is healthy.
+3. **Auth:** resolved as LAN-open; no API key requirement unless `GOVERNOR_API_KEYS` is set.
+4. **Port:** resolved as 20140 on zidan.
+5. **Combos as last resort:** resolved as no; keep concrete chat models only (ADR-0004).

@@ -16,5 +16,5 @@ If Governor routes to something that routes again, it can't attribute success, f
 latency to a model, so ranking becomes meaningless and fallbacks double up with 9Router's.
 
 ## Consequences
-Combos stay available to clients that call 9Router directly. Whether a combo may serve as
-an absolute last resort is an open question (ROADMAP open question 5).
+Combos stay available to clients that call 9Router directly. The pragmatic policy does not
+route them as a last resort; concrete `chat` models remain the only routed class.

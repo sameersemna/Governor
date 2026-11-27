@@ -25,8 +25,8 @@ A model is a candidate only if **all** hold:
 5. health state is routable at `now` (§5)
 
 If the filter leaves nothing, return 503 with a clear error listing why (no healthy vision
-model, etc.). `TODO(question): allow paid fallback for coder?` is unresolved, so this
-implementation does not relax step 2 or spend on paid models without an explicit answer.
+model, etc.). The pragmatic policy keeps `coder` free-only and does not spend on paid
+fallback models.
 
 ## 3. Decision model (System One)
 

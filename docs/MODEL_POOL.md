@@ -86,7 +86,8 @@ capabilities and verifies tools/vision with probes (P2-T2). Things to watch:
   are free tiers with quotas, so health/cooldown tracking matters more than raw ranking.
 - `cl` dominates (356 chat models, mostly assumed paid), including the strongest coders
   (Claude 5.5, GPT-5.2-codex, Qwen3-coder). That's why `coder-high` allows paid models.
-  **Confirm which prefixes really cost money** (ROADMAP open question 1).
+  The pragmatic default assumes only `cl` is paid; verified billing for other prefixes
+  is still pending real account/provider data.
 - The same family is often offered by 3–6 providers (e.g. nemotron-3-ultra). Fallback
   selection prefers a different provider before a different family, so a provider outage
   doesn't take down the whole chain.

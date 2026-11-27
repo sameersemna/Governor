@@ -36,7 +36,7 @@ catalog:
     - { class: chat }                                       # default
 
   # Cost tier per provider prefix (first path segment of the id).
-  # TODO(question): confirm which prefixes bill real money. "cl" is currently assumed paid.
+  # Pragmatic default: "cl" is paid; other prefixes remain free until billing is verified.
   tiers:
     default: free
     paid_prefixes: [cl]
