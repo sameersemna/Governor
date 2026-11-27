@@ -45,6 +45,9 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'id="view-chat"' in html
     assert 'id="view-settings"' in html
     assert 'id="chat-profile"' in html
+    assert 'id="chat-model-select"' in html
+    assert 'getJson("/v1/models")' in html
+    assert "data-profile=" not in html
     assert 'id="chat-prompt"' in html
     assert 'id="chat-send"' in html
     assert 'id="chat-messages"' in html

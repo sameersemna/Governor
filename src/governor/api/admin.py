@@ -521,6 +521,10 @@ body {
   background:rgba(148,163,184,.05);color:var(--muted);font:inherit;cursor:pointer;
 }
 .profile-button.active { color:var(--text);border-color:rgba(96,165,250,.42);background:rgba(96,165,250,.12); }
+.model-select {
+  min-width:180px;max-width:min(280px,55vw);border:1px solid var(--border);border-radius:9px;
+  background:#0d1423;color:var(--text);padding:8px 34px 8px 10px;font:12px inherit;
+}
 .stream-control { display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px; }
 .stream-control input { accent-color:var(--blue); }
 .chat-input-row { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end; }
@@ -728,11 +732,12 @@ canvas { width:100%!important;height:100%!important; }
         </div>
         <div class="chat-composer">
           <div class="chat-toolbar">
-            <div class="profile-picker" id="chat-profile" aria-label="Governor profile">
-              <button class="profile-button active" type="button" data-profile="coder">coder</button>
-              <button class="profile-button" type="button" data-profile="coder-high">coder-high</button>
-              <button class="profile-button" type="button" data-profile="vision">vision</button>
-            </div>
+            <label class="profile-picker" id="chat-profile" aria-label="Governor model">
+              <span class="muted">Model</span>
+              <select class="model-select" id="chat-model-select" aria-label="Governor model">
+                <option value="coder" selected>coder</option>
+              </select>
+            </label>
             <label class="stream-control"><input id="chat-stream-toggle" type="checkbox" checked> Stream</label>
           </div>
           <div class="chat-input-row">
@@ -1095,6 +1100,30 @@ async function renderMetrics(){
 let chatProfile="coder";
 let chatHistory=[];
 let chatSending=false;
+let chatModelsLoaded=false;
+async function loadChatModels(){
+  try{
+    const payload=await getJson("/v1/models");
+    const models=Array.isArray(payload.data)?payload.data:[];
+    const select=document.getElementById("chat-model-select");
+    if(!select)return;
+    const previous=select.value||chatProfile;
+    select.innerHTML=models.map(model=>{
+      const id=String(model.id||"");
+      return id?`<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`:"";
+    }).join("");
+    if(!models.some(model=>model.id===previous)){
+      chatProfile=models[0]?.id||chatProfile;
+    }else{
+      chatProfile=previous;
+    }
+    select.value=chatProfile;
+    document.getElementById("chat-profile-value").textContent=chatProfile;
+    chatModelsLoaded=true;
+  }catch(e){
+    chatModelsLoaded=false;
+  }
+}
 function chatAppend(role,text,error=false){
   const empty=document.getElementById("chat-empty");
   if(empty)empty.remove();
@@ -1221,6 +1250,7 @@ function activateTab(tab){
   if(tab==="metrics")renderMetrics();
   if(tab==="chat"){
     document.getElementById("chat-profile-value").textContent=chatProfile;
+    if(!chatModelsLoaded)loadChatModels();
   }
   if(tab==="settings")renderConfig();
 }
@@ -1255,12 +1285,10 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape")closeDrawers
 document.getElementById("refresh-routes").addEventListener("click",renderRoutes);
 document.getElementById("refresh-config").addEventListener("click",renderConfig);
 document.getElementById("refresh-metrics").addEventListener("click",renderMetrics);
-document.querySelectorAll("[data-profile]").forEach(button=>button.addEventListener("click",()=>{
-  document.querySelectorAll("[data-profile]").forEach(item=>item.classList.remove("active"));
-  button.classList.add("active");
-  chatProfile=button.dataset.profile||"coder";
+document.getElementById("chat-model-select").addEventListener("change",event=>{
+  chatProfile=event.target.value||"coder";
   document.getElementById("chat-profile-value").textContent=chatProfile;
-}));
+});
 document.getElementById("chat-send").addEventListener("click",chatSend);
 document.getElementById("chat-prompt").addEventListener("keydown",event=>{
   if(event.key==="Enter"&&!event.shiftKey){
@@ -1276,6 +1304,7 @@ document.getElementById("refresh-page").addEventListener("click",()=>{
 window.addEventListener("hashchange",()=>activateTab(location.hash.slice(1)||"overview"));
 window.addEventListener("resize",()=>refresh());
 activateTab(location.hash.slice(1)||"overview");
+loadChatModels();
 refresh();setInterval(refresh,30000);
 </script>
 </body></html>"""
