@@ -5,7 +5,11 @@ from __future__ import annotations
 import httpx
 
 from governor.config import GovernorConfig
-from governor.db.repositories import EvalRepository
+from governor.db.repositories import (
+    EvalRepository,
+    ProbeRepository,
+    RequestLogRepository,
+)
 from governor.router.decision import SystemOneDecisionClient
 from governor.router.features import extract
 from governor.router.scoring import compute_scores
@@ -180,6 +184,19 @@ async def test_upstream_stream_chat_completion_rejects_http_error(
         await client.aclose()
 
     assert caught is True
+
+
+async def test_history_read_repositories_return_empty_on_offline_db() -> None:
+    class BrokenEngine:
+        pass
+
+    request_repo = RequestLogRepository(BrokenEngine())  # type: ignore[arg-type]
+    probe_repo = ProbeRepository(BrokenEngine())  # type: ignore[arg-type]
+    eval_repo = EvalRepository(BrokenEngine())  # type: ignore[arg-type]
+
+    assert await request_repo.list_recent(limit=100) == []
+    assert await probe_repo.list_recent(limit=100) == []
+    assert await eval_repo.list_recent(limit=100) == []
 
 
 async def test_upstream_stream_chat_completion_timeout(

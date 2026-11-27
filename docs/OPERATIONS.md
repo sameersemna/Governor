@@ -48,6 +48,7 @@ Use the sidebar to open dedicated views:
 
 - **Models**: searchable/rankable chat pool with health, priors, capabilities, probes, and ban controls
 - **Routes**: recent in-process route decisions with ordered upstream attempt timelines
+- **Scoring**: task rankings combine static priors, request outcomes, probe reliability, eval results, and latency; Postgres/Redis failure falls back safely
 - **Requests**: filterable in-process request log with route IDs and outcome details
 - **Metrics**: Prometheus-backed request, fallback, TTFT, and model-state metric breakdown
 - **Routes**: System One decision source, task type, complexity, cache/duration, chain attempts, and score source

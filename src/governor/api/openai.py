@@ -227,6 +227,7 @@ async def chat_completions(
                 task_type=decision.task_type,
                 complexity=decision.complexity,
                 decision_source=decision.source,
+                session_key=features.session_key,
             )
         )
         attempted_models = [
@@ -333,6 +334,7 @@ async def chat_completions(
                 task_type=decision.task_type,
                 complexity=decision.complexity,
                 decision_source=decision.source,
+                session_key=features.session_key,
             )
         )
         REQUESTS_TOTAL.labels(profile=profile, model=chosen, outcome="ok").inc()
@@ -364,6 +366,25 @@ async def chat_completions(
     payload = result.response.json()
     if cfg.server.rewrite_model_field and isinstance(payload, dict):
         payload["model"] = profile
+    finish_reason: str | None = None
+    completion_tokens: int | None = None
+    prompt_tokens: int | None = None
+    if isinstance(payload, dict):
+        choices = payload.get("choices")
+        if isinstance(choices, list) and choices:
+            first_choice = choices[0]
+            if isinstance(first_choice, dict):
+                candidate = first_choice.get("finish_reason")
+                if isinstance(candidate, str):
+                    finish_reason = candidate
+        usage = payload.get("usage")
+        if isinstance(usage, dict):
+            completion = usage.get("completion_tokens")
+            if isinstance(completion, int) and not isinstance(completion, bool):
+                completion_tokens = completion
+            prompt = usage.get("prompt_tokens")
+            if isinstance(prompt, int) and not isinstance(prompt, bool):
+                prompt_tokens = prompt
     await state.telemetry.enqueue(
         RequestLeg(
             route_id=route_id,
@@ -377,6 +398,11 @@ async def chat_completions(
             task_type=decision.task_type,
             complexity=decision.complexity,
             decision_source=decision.source,
+            session_key=features.session_key,
+            finish_reason=finish_reason,
+            completion_tokens=completion_tokens,
+            prompt_tokens=prompt_tokens,
+            http_status=result.response.status_code,
         )
     )
     for attempt, failed_model in enumerate(

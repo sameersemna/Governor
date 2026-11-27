@@ -75,6 +75,15 @@ class RequestLeg:
     task_type: str | None = None
     complexity: str | None = None
     decision_source: str | None = None
+    session_key: str | None = None
+    http_status: int | None = None
+    ttft_ms: int | None = None
+    total_ms: int | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    finish_reason: str | None = None
+    tool_json_valid: bool | None = None
+    truncated: bool | None = None
 
 
 class InMemoryClientRetryTracker:

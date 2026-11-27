@@ -23,6 +23,8 @@ from governor.config import GovernorConfig, Secrets, load_config
 from governor.db import create_database_engine
 from governor.db.repositories import (
     CatalogRepository,
+    EvalRepository,
+    ProbeRepository,
     RequestLogRepository,
     ScoreSnapshotRepository,
 )
@@ -92,6 +94,15 @@ class AppState:
             ScoreSnapshotRepository(self.database_engine)
             if self.database_engine is not None
             else None
+        )
+        self.request_log_repository = (
+            RequestLogRepository(self.database_engine) if self.database_engine is not None else None
+        )
+        self.probe_repository = (
+            ProbeRepository(self.database_engine) if self.database_engine is not None else None
+        )
+        self.eval_repository = (
+            EvalRepository(self.database_engine) if self.database_engine is not None else None
         )
 
         request_log_repository = (

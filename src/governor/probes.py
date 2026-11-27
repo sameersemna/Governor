@@ -336,6 +336,30 @@ class GovernorScheduler:
         self.scheduler = AsyncIOScheduler(timezone="UTC")
         self._sweep_cursor = 0
 
+    async def _persist_probe(self, model_id: str, health: Any) -> None:
+        repository = getattr(self.state, "probe_repository", None)
+        if repository is None:
+            return
+        try:
+            await repository.insert_many(
+                probe_results=[
+                    (
+                        model_id,
+                        "liveness",
+                        health.state.value == "healthy",
+                        health.last_failure.value if health.last_failure is not None else None,
+                        None,
+                        None,
+                    )
+                ]
+            )
+        except Exception as exc:
+            log.warning(
+                "probe_persist.degraded",
+                model_id=model_id,
+                error_type=type(exc).__name__,
+            )
+
     def start(self) -> None:
         self.scheduler.add_job(
             safe_job,
@@ -409,7 +433,7 @@ class GovernorScheduler:
         now = time.time()
 
         async def probe(model_id: str) -> None:
-            await run_liveness_probe(
+            health = await run_liveness_probe(
                 self.state.upstream,
                 self.state.health_store,
                 model_id,
@@ -417,6 +441,7 @@ class GovernorScheduler:
                 now=now,
                 request_timeout_s=self.cfg.health.pool_sweep_timeout_s,
             )
+            await self._persist_probe(model_id, health)
 
         await run_sweep(
             ids,
@@ -429,7 +454,7 @@ class GovernorScheduler:
         now = time.time()
 
         async def probe(model_id: str) -> None:
-            await run_liveness_probe(
+            health = await run_liveness_probe(
                 self.state.upstream,
                 self.state.health_store,
                 model_id,
@@ -437,6 +462,7 @@ class GovernorScheduler:
                 now=now,
                 request_timeout_s=self.cfg.health.pool_sweep_timeout_s,
             )
+            await self._persist_probe(model_id, health)
 
         await run_sweep(
             ids,
@@ -459,7 +485,7 @@ class GovernorScheduler:
         now = time.time()
 
         async def probe(model_id: str) -> None:
-            await run_liveness_probe(
+            health = await run_liveness_probe(
                 self.state.upstream,
                 self.state.health_store,
                 model_id,
@@ -467,6 +493,7 @@ class GovernorScheduler:
                 now=now,
                 request_timeout_s=self.cfg.health.pool_sweep_timeout_s,
             )
+            await self._persist_probe(model_id, health)
 
         await run_sweep(
             batch,
@@ -481,6 +508,27 @@ class GovernorScheduler:
 
     async def _score_recompute(self) -> None:
         now = time.time()
+        request_logs: list[Any] = []
+        probe_results: list[Any] = []
+        eval_results: list[Any] = []
+        request_repository = getattr(self.state, "request_log_repository", None)
+        probe_repository = getattr(self.state, "probe_repository", None)
+        eval_repository = getattr(self.state, "eval_repository", None)
+        if request_repository is not None:
+            try:
+                request_logs = await request_repository.list_recent(limit=10000)
+            except Exception:
+                request_logs = []
+        if probe_repository is not None:
+            try:
+                probe_results = await probe_repository.list_recent(limit=10000)
+            except Exception:
+                probe_results = []
+        if eval_repository is not None:
+            try:
+                eval_results = await eval_repository.list_recent(limit=10000)
+            except Exception:
+                eval_results = []
         for profile_name, profile_cfg in self.cfg.profiles.items():
             for task_type in TASK_TYPES:
                 scores = compute_scores(
@@ -490,19 +538,27 @@ class GovernorScheduler:
                     priors=self.cfg.priors.get(profile_name, {"*": 0.5}),
                     weights=profile_cfg.weights,
                     now=now,
-                    request_logs=[],
-                    probe_results=[],
-                    eval_results=[],
+                    request_logs=request_logs,
+                    probe_results=probe_results,
+                    eval_results=eval_results,
                     scoring_config=self.cfg.scoring,
                 )
                 self.state.latest_scores[(profile_name, task_type)] = scores
-                await materialize_scores(
-                    self.state.raw_redis,
-                    profile=profile_name,
-                    task_type=task_type,
-                    scores=scores,
-                    ttl_s=self.cfg.scoring.score_ttl_s,
-                )
+                try:
+                    await materialize_scores(
+                        self.state.raw_redis,
+                        profile=profile_name,
+                        task_type=task_type,
+                        scores=scores,
+                        ttl_s=self.cfg.scoring.score_ttl_s,
+                    )
+                except Exception as exc:
+                    log.warning(
+                        "score_materialize.degraded",
+                        profile=profile_name,
+                        task_type=task_type,
+                        error_type=type(exc).__name__,
+                    )
 
     async def _score_snapshot(self) -> None:
         snapshot_repository = getattr(

@@ -94,6 +94,15 @@ The returned `Decision` is no longer advisory-only. It is passed into route sele
 - `route_integration: off` disables System One calls and uses deterministic heuristics.
 - `enabled: false` also bypasses the System One chain and uses heuristics.
 
+Measured task rankings are recomputed every `scoring.recompute_interval_s` from recent
+Postgres request logs, probe results, and eval results. Request/probe/eval reads fail
+closed to empty evidence, while the last good in-memory score list remains available and
+static priors remain the fallback. Redis materialization failures do not fail routing.
+
+Complexity remains recorded and versioned in route traces. It does not receive an
+independent model-ranking weight until there is complexity-labeled outcome/eval evidence;
+adding such a weight now would be speculative and could destabilize routing.
+
 The route trace stores task type, complexity, confidence, source, cache hit, duration,
 classifier-chain attempts, score source, and final route reason. Prometheus exposes
 `governor_decision_total`, `governor_decision_attempts_total`, and

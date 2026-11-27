@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from governor.catalog import UpstreamModel
@@ -14,11 +14,17 @@ from governor.db.models import (
     EvalResult,
     EvalRun,
     Model,
+    ProbeResult,
     RequestLog,
     ScoreSnapshot,
     Upstream,
 )
-from governor.router.scoring import ScoreBreakdown
+from governor.router.scoring import (
+    EvalOutcome,
+    ProbeOutcome,
+    RequestOutcome,
+    ScoreBreakdown,
+)
 from governor.telemetry import RequestLeg
 
 
@@ -210,6 +216,76 @@ class EvalRepository:
             await session.commit()
             return run.id
 
+    async def list_recent(self, limit: int = 10000) -> list[EvalOutcome]:
+        try:
+            async with self._session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(EvalResult).order_by(desc(EvalResult.at)).limit(limit)
+                    )
+                ).scalars()
+                return [
+                    EvalOutcome(
+                        model_id=row.model_id,
+                        profile=row.profile,
+                        task_type=row.task_type,
+                        score=float(row.score),
+                        at=row.at.timestamp(),
+                    )
+                    for row in rows
+                ]
+        except Exception:
+            return []
+
+
+class ProbeRepository:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def insert_many(
+        self,
+        *,
+        probe_results: list[tuple[str, str, bool, str | None, int | None, int | None]],
+    ) -> None:
+        async with self._session_factory() as session:
+            session.add_all(
+                [
+                    ProbeResult(
+                        model_id=model_id,
+                        kind=kind,
+                        ok=ok,
+                        failure=failure,
+                        ttft_ms=ttft_ms,
+                        total_ms=total_ms,
+                        at=datetime.now(UTC),
+                    )
+                    for model_id, kind, ok, failure, ttft_ms, total_ms in probe_results
+                ]
+            )
+            await session.commit()
+
+    async def list_recent(self, limit: int = 10000) -> list[ProbeOutcome]:
+        try:
+            async with self._session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(ProbeResult).order_by(desc(ProbeResult.at)).limit(limit)
+                    )
+                ).scalars()
+                return [
+                    ProbeOutcome(
+                        model_id=row.model_id,
+                        at=row.at.timestamp(),
+                        ok=row.ok,
+                        failure=row.failure,
+                        ttft_ms=row.ttft_ms,
+                        total_ms=row.total_ms,
+                    )
+                    for row in rows
+                ]
+        except Exception:
+            return []
+
 
 class RequestLogRepository:
     def __init__(self, engine: AsyncEngine) -> None:
@@ -231,6 +307,15 @@ class RequestLogRepository:
                         task_type=leg.task_type,
                         complexity=leg.complexity,
                         decision_source=leg.decision_source,
+                        session_key=getattr(leg, "session_key", None),
+                        http_status=getattr(leg, "http_status", None),
+                        ttft_ms=getattr(leg, "ttft_ms", None),
+                        total_ms=getattr(leg, "total_ms", None),
+                        prompt_tokens=getattr(leg, "prompt_tokens", None),
+                        completion_tokens=getattr(leg, "completion_tokens", None),
+                        finish_reason=getattr(leg, "finish_reason", None),
+                        tool_json_valid=getattr(leg, "tool_json_valid", None),
+                        truncated=getattr(leg, "truncated", None),
                         at=datetime.now(UTC),
                         client_retry=leg.client_retry,
                     )
@@ -238,3 +323,33 @@ class RequestLogRepository:
                 ]
             )
             await session.commit()
+
+    async def list_recent(self, limit: int = 10000) -> list[RequestOutcome]:
+        try:
+            async with self._session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(RequestLog).order_by(desc(RequestLog.at)).limit(limit)
+                    )
+                ).scalars()
+                return [
+                    RequestOutcome(
+                        model_id=row.model_id,
+                        at=row.at.timestamp(),
+                        ok=row.ok,
+                        profile=row.profile,
+                        task_type=row.task_type,
+                        failure=row.failure,
+                        ttft_ms=row.ttft_ms,
+                        total_ms=row.total_ms,
+                        prompt_tokens=row.prompt_tokens,
+                        completion_tokens=row.completion_tokens,
+                        finish_reason=row.finish_reason,
+                        tool_json_valid=row.tool_json_valid,
+                        truncated=row.truncated,
+                        client_retry=row.client_retry,
+                    )
+                    for row in rows
+                ]
+        except Exception:
+            return []
