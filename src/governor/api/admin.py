@@ -438,6 +438,14 @@ body {
 .search::placeholder { color:var(--muted); }
 .table-wrap { overflow-x:auto; }
 .table-wrap table { min-width:680px; }
+.sort-button {
+  border:0;padding:0;background:transparent;color:inherit;font:inherit;font-weight:700;
+  cursor:pointer;text-align:left;
+}
+.sort-button:hover { color:var(--blue); }
+.sort-button:focus-visible { outline:2px solid var(--blue);outline-offset:3px;border-radius:3px; }
+.sort-button.active { color:var(--text); }
+.sort-indicator { display:inline-block;margin-left:5px;color:var(--muted);font-size:9px; }
 .model-filter { max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .row-link {
   border:0;padding:0;background:transparent;color:var(--text);font:inherit;font-weight:700;
@@ -669,7 +677,15 @@ canvas { width:100%!important;height:100%!important; }
     <article class="card">
       <div class="card-head"><h2>Routing model pool</h2><span class="muted" id="model-count">Loading...</span></div>
       <div class="table-wrap"><table>
-        <thead><tr><th>Model</th><th>Provider</th><th>Health</th><th>Prior</th><th>Tools</th><th>Vision</th><th>Actions</th></tr></thead>
+        <thead><tr>
+          <th data-sort-header="id" aria-sort="none"><button class="sort-button" type="button" data-sort="id">Model <span class="sort-indicator"></span></button></th>
+          <th data-sort-header="provider" aria-sort="none"><button class="sort-button" type="button" data-sort="provider">Provider <span class="sort-indicator"></span></button></th>
+          <th data-sort-header="health" aria-sort="none"><button class="sort-button" type="button" data-sort="health">Health <span class="sort-indicator"></span></button></th>
+          <th data-sort-header="prior" aria-sort="none"><button class="sort-button" type="button" data-sort="prior">Prior <span class="sort-indicator"></span></button></th>
+          <th data-sort-header="tools" aria-sort="none"><button class="sort-button" type="button" data-sort="tools">Tools <span class="sort-indicator"></span></button></th>
+          <th data-sort-header="vision" aria-sort="none"><button class="sort-button" type="button" data-sort="vision">Vision <span class="sort-indicator"></span></button></th>
+          <th>Actions</th>
+        </tr></thead>
         <tbody id="model-table"><tr><td colspan="7" class="empty-state">Loading model pool...</td></tr></tbody>
       </table></div>
     </article>
@@ -854,6 +870,7 @@ const tabMeta={
   settings:{title:"Runtime settings",subtitle:"Non-secret configuration loaded by Governor"}
 };
 let modelRows=[];
+let modelSort={key:"id",direction:"asc"};
 function escapeHtml(value){
   return String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
 }
@@ -865,6 +882,35 @@ async function renderModels(){
     document.getElementById("model-table").innerHTML='<tr><td colspan="7" class="empty-state">Model pool unavailable</td></tr>';
   }
 }
+function modelSortValue(model,key){
+  if(key==="provider")return String(model.provider||"").toLowerCase();
+  if(key==="health")return {"healthy":0,"degraded":1,"open":2,"half_open":3,"cooldown":4,"unknown":5,"dead":6,"excluded":7}[model.health]??8;
+  if(key==="prior")return Number(model.prior||0);
+  if(key==="tools")return model.capabilities?.tools?1:0;
+  if(key==="vision")return model.capabilities?.vision?1:0;
+  return String(model.id||"").toLowerCase();
+}
+function applyModelSort(filtered){
+  const direction=modelSort.direction==="asc"?1:-1;
+  return [...filtered].sort((left,right)=>{
+    const a=modelSortValue(left,modelSort.key);
+    const b=modelSortValue(right,modelSort.key);
+    const comparison=typeof a==="number"&&typeof b==="number"?a-b:String(a).localeCompare(String(b));
+    if(comparison!==0)return comparison*direction;
+    return String(left.id||"").localeCompare(String(right.id||""));
+  });
+}
+function updateModelSortHeaders(){
+  document.querySelectorAll("[data-sort]").forEach(button=>{
+    const key=button.dataset.sort;
+    const active=key===modelSort.key;
+    const indicator=button.querySelector(".sort-indicator");
+    const header=button.closest("th");
+    button.classList.toggle("active",active);
+    if(indicator)indicator.textContent=active?(modelSort.direction==="asc"?"▲":"▼"):"";
+    if(header)header.setAttribute("aria-sort",active?(modelSort.direction==="asc"?"ascending":"descending"):"none");
+  });
+}
 function applyModelFilters(){
   const query=(document.getElementById("model-search").value||"").trim().toLowerCase();
   const active=document.querySelector("#model-filters .filter-button.active");
@@ -874,8 +920,10 @@ function applyModelFilters(){
     const haystack=(m.id+" "+m.provider+" "+m.health).toLowerCase();
     return health&&(!query||haystack.includes(query));
   });
-  document.getElementById("model-count").textContent=filtered.length+" of "+modelRows.length+" candidates";
-  document.getElementById("model-table").innerHTML=filtered.length?filtered.map(m=>{
+  const sorted=applyModelSort(filtered);
+  updateModelSortHeaders();
+  document.getElementById("model-count").textContent=sorted.length+" of "+modelRows.length+" candidates";
+  document.getElementById("model-table").innerHTML=sorted.length?sorted.map(m=>{
     const pct=Math.round((m.prior||0)*100);
     return `<tr data-model="${escapeHtml(m.id)}"><td class="model-filter" title="${escapeHtml(m.id)}"><button class="row-link" type="button" data-detail="${escapeHtml(m.id)}">${escapeHtml(m.id)}</button></td><td>${escapeHtml(m.provider)}</td><td><span class="badge ${escapeHtml(m.health)}">${escapeHtml(m.health)}</span></td><td>${pct}%</td><td>${m.capabilities?.tools?"Yes":"No"}</td><td>${m.capabilities?.vision?"Yes":"No"}</td><td><button class="filter-button" type="button" data-probe="${escapeHtml(m.id)}" title="Run a liveness probe">Probe</button> <button class="filter-button" type="button" data-ban="${escapeHtml(m.id)}">${m.excluded?"Unban":"Ban"}</button></td></tr>`;
   }).join(""):'<tr><td colspan="7" class="empty-state">No models match these filters</td></tr>';
@@ -1256,6 +1304,15 @@ function activateTab(tab){
 }
 document.querySelectorAll(".nav button").forEach(button=>button.addEventListener("click",()=>activateTab(button.dataset.tab)));
 document.getElementById("model-search").addEventListener("input",applyModelFilters);
+document.querySelectorAll("[data-sort]").forEach(button=>button.addEventListener("click",()=>{
+  const key=button.dataset.sort;
+  if(modelSort.key===key){
+    modelSort.direction=modelSort.direction==="asc"?"desc":"asc";
+  }else{
+    modelSort={key,direction:"asc"};
+  }
+  applyModelFilters();
+}));
 document.querySelectorAll("#model-filters .filter-button").forEach(button=>button.addEventListener("click",()=>{
   document.querySelectorAll("#model-filters .filter-button").forEach(b=>b.classList.remove("active"));
   button.classList.add("active");

@@ -39,6 +39,14 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert "/governor/models" in html
     assert 'id="view-overview"' in html
     assert 'id="view-models"' in html
+    assert 'data-sort="id"' in html
+    assert 'data-sort="provider"' in html
+    assert 'data-sort="health"' in html
+    assert 'data-sort="prior"' in html
+    assert 'data-sort="tools"' in html
+    assert 'data-sort="vision"' in html
+    assert "modelSort" in html
+    assert "applyModelSort" in html
     assert 'id="view-routes"' in html
     assert 'id="view-requests"' in html
     assert 'id="view-metrics"' in html
