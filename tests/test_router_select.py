@@ -160,3 +160,49 @@ async def test_upstream_chat_completion_accepts_per_request_timeout(
         assert response.status_code == 200
     finally:
         await client.aclose()
+
+
+def test_live_healthy_model_beats_unknown_higher_prior(
+    cfg: GovernorConfig,
+    catalog: list[UpstreamModel],
+) -> None:
+    features = extract("coder", {"messages": [{"role": "user", "content": "Fix"}]}, {})
+    candidates = [
+        model
+        for model in catalog
+        if model.id
+        in {
+            "gemini/gemini-3.5-flash-lite",
+            "nvidia/poolside/laguna-xs-2.1",
+            "ps/laguna-s-2.1",
+        }
+    ]
+    health = {
+        model.id: (
+            ModelHealth(model_id=model.id, state=HealthState.HEALTHY)
+            if model.id
+            in {
+                "gemini/gemini-3.5-flash-lite",
+                "nvidia/poolside/laguna-xs-2.1",
+            }
+            else ModelHealth(model_id=model.id, state=HealthState.OPEN, until=1000)
+        )
+        for model in candidates
+    }
+
+    route = select_route(
+        candidates,
+        cfg.profiles["coder"],
+        features,
+        priors={
+            "*laguna-s*": 0.95,
+            "*": 0.50,
+        },
+        health_states=health,
+        now=100,
+    )
+
+    assert route.primary in {
+        "gemini/gemini-3.5-flash-lite",
+        "nvidia/poolside/laguna-xs-2.1",
+    }

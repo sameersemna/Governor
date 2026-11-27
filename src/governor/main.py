@@ -164,6 +164,21 @@ def create_app(
         await state.telemetry.start()
         scheduler = GovernorScheduler(state, cfg)
         scheduler.start()
+        try:
+            await asyncio.wait_for(
+                scheduler._rotating_pool_sweep(),
+                timeout=(
+                    float(cfg.health.full_sweep_batch_size)
+                    * cfg.health.pool_sweep_timeout_s
+                    / cfg.health.sweep_concurrency
+                    + cfg.health.pool_sweep_initial_delay_s
+                ),
+            )
+        except Exception as exc:
+            structlog.get_logger("governor.probes").warning(
+                "pool_sweep.initial_failed",
+                error_type=type(exc).__name__,
+            )
         yield
         await scheduler.shutdown()
         await state.decision_client.aclose()

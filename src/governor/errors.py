@@ -34,6 +34,8 @@ def classify_status(status: int, body_text: str = "") -> FailureClass | None:
         return FailureClass.AUTH
     if status == 404:
         return FailureClass.NOT_FOUND
+    if status == 410:
+        return FailureClass.NOT_FOUND
     if any(h in low for h in _CONTEXT_HINTS):
         return FailureClass.CONTEXT
     if 400 <= status < 500:

@@ -33,3 +33,7 @@ def test_retry_after() -> None:
     assert retry_after_s({"retry-after": "120"}, 3600) == 120
     assert retry_after_s({}, 3600) == 3600
     assert retry_after_s({"retry-after": "soon"}, 60) == 60
+
+
+def test_410_is_not_found_model_fault() -> None:
+    assert classify_status(410) == FailureClass.NOT_FOUND

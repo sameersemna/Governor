@@ -103,8 +103,11 @@ class CircuitConfig(BaseModel):
 class HealthConfig(BaseModel):
     liveness_interval_s: int = 600
     active_set_size: int = 12
-    full_sweep_interval_s: int = 86400
-    sweep_concurrency: int = 4
+    full_sweep_interval_s: int = 1800
+    sweep_concurrency: int = 8
+    full_sweep_batch_size: int = 64
+    pool_sweep_timeout_s: float = 5
+    pool_sweep_initial_delay_s: int = 5
     capability_probe_on_discovery: bool = True
     capability_tool_probe_max_tokens: int = 64
     capability_vision_probe_max_tokens: int = 64

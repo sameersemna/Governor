@@ -217,6 +217,7 @@ async def run_liveness_probe(
     health_config: HealthConfig,
     *,
     now: float,
+    request_timeout_s: float | None = None,
 ) -> Any:
     """Run a one-output-token liveness probe and apply the health state machine."""
     health = await store.get(model_id)
@@ -236,7 +237,9 @@ async def run_liveness_probe(
     try:
         response = await upstream.chat_completion(
             body,
-            request_timeout=health_config.liveness_interval_s,
+            request_timeout=request_timeout_s
+            if request_timeout_s is not None
+            else health_config.liveness_interval_s,
         )
     except httpx.TimeoutException:
         health = on_failure(
@@ -331,6 +334,7 @@ class GovernorScheduler:
         self.state = state
         self.cfg = cfg
         self.scheduler = AsyncIOScheduler(timezone="UTC")
+        self._sweep_cursor = 0
 
     def start(self) -> None:
         self.scheduler.add_job(
@@ -381,6 +385,14 @@ class GovernorScheduler:
             replace_existing=True,
             args=("evals.nightly", self._nightly_evals),
         )
+        self.scheduler.add_job(
+            safe_job,
+            "interval",
+            seconds=self.cfg.health.full_sweep_interval_s,
+            id="pool-sweep",
+            replace_existing=True,
+            args=("pool.sweep", self._rotating_pool_sweep),
+        )
         self.scheduler.start()
 
     async def shutdown(self) -> None:
@@ -403,6 +415,7 @@ class GovernorScheduler:
                 model_id,
                 self.cfg.health,
                 now=now,
+                request_timeout_s=self.cfg.health.pool_sweep_timeout_s,
             )
 
         await run_sweep(
@@ -422,12 +435,48 @@ class GovernorScheduler:
                 model_id,
                 self.cfg.health,
                 now=now,
+                request_timeout_s=self.cfg.health.pool_sweep_timeout_s,
             )
 
         await run_sweep(
             ids,
             probe,
             concurrency=self.cfg.health.sweep_concurrency,
+        )
+
+    async def _rotating_pool_sweep(self) -> None:
+        chat_ids = [model.id for model in self.state.catalog if model.cls == "chat"]
+        if not chat_ids:
+            return
+
+        batch_size = max(1, self.cfg.health.full_sweep_batch_size)
+        cursor = self._sweep_cursor % len(chat_ids)
+        batch = [
+            chat_ids[(cursor + index) % len(chat_ids)]
+            for index in range(min(batch_size, len(chat_ids)))
+        ]
+        self._sweep_cursor = (cursor + len(batch)) % len(chat_ids)
+        now = time.time()
+
+        async def probe(model_id: str) -> None:
+            await run_liveness_probe(
+                self.state.upstream,
+                self.state.health_store,
+                model_id,
+                self.cfg.health,
+                now=now,
+                request_timeout_s=self.cfg.health.pool_sweep_timeout_s,
+            )
+
+        await run_sweep(
+            batch,
+            probe,
+            concurrency=self.cfg.health.sweep_concurrency,
+        )
+        log.info(
+            "pool_sweep.completed",
+            batch_size=len(batch),
+            catalog_size=len(chat_ids),
         )
 
     async def _score_recompute(self) -> None:

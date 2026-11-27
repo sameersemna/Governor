@@ -153,6 +153,9 @@ def select_route(
     ranked = sorted(
         candidates,
         key=lambda model: (
+            1
+            if states.get(model.id, ModelHealth(model_id=model.id)).state == HealthState.HEALTHY
+            else 0,
             (
                 prior_for(model.id, dict(priors))
                 * (

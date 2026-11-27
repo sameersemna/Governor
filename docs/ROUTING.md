@@ -171,6 +171,12 @@ If **NETWORK** errors hit 3 different models within 30 s, mark the *upstream* do
 | capability | new model ids | once on discovery, again weekly | ~50 tokens |
 | eval | top `evals.top_k_per_profile` per profile | nightly | ≤ 3.5k tokens per task |
 
+A startup pool sweep plus a rotating 30-minute pool sweep probes bounded batches of
+concrete `chat` models with `max_tokens: 1`. Successful probes become HEALTHY and receive
+selection priority; 410 responses are classified as NOT_FOUND/dead, and short probe
+timeouts do not block client requests. The sweep cursor rotates across the catalog rather
+than repeatedly testing only the static active set.
+
 Real traffic counts as a liveness signal: a model that served a request successfully in the
 last interval is not probed.
 

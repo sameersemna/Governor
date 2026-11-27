@@ -124,8 +124,11 @@ decision:
 health:
   liveness_interval_s: 600        # active set only
   active_set_size: 12             # top-K per profile + anything used in the last hour
-  full_sweep_interval_s: 86400    # whole candidate pool, staggered
-  sweep_concurrency: 4
+  full_sweep_interval_s: 1800    # rolling whole-pool liveness sweep every 30 min
+  sweep_concurrency: 8
+  full_sweep_batch_size: 64       # rotate through chat models in bounded batches
+  pool_sweep_timeout_s: 5
+  pool_sweep_initial_delay_s: 5
   capability_probe_on_discovery: true
   capability_tool_probe_max_tokens: 64
   capability_vision_probe_max_tokens: 64

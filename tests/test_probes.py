@@ -110,3 +110,37 @@ async def test_safe_job_catches_exception_and_returns() -> None:
     await safe_job("test.job", failing_job)
 
     assert raised is True
+
+
+def test_pool_sweep_config_is_config_driven(cfg: GovernorConfig) -> None:
+    assert cfg.health.full_sweep_interval_s == 1800
+    assert cfg.health.full_sweep_batch_size == 64
+    assert cfg.health.pool_sweep_timeout_s == 5
+
+
+async def test_pool_liveness_uses_short_probe_timeout(
+    cfg: GovernorConfig,
+) -> None:
+    model_id = "ps/laguna-s-2.1"
+    store = HealthStore(prefix="gov")
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("probe timed out", request=request)
+
+    client = UpstreamClient(
+        cfg,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        health = await run_liveness_probe(
+            client,
+            store,
+            model_id,
+            cfg.health,
+            now=100,
+            request_timeout_s=0.05,
+        )
+    finally:
+        await client.aclose()
+
+    assert health.last_failure is not None
