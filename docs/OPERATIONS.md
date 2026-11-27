@@ -4,6 +4,8 @@
 
 ```bash
 make check
+./scripts/test_models.sh
+GOVERNOR_BASE_URL=http://127.0.0.1:20140 ./scripts/test_models.sh coder coder-high vision
 GOVERNOR_SMOKE_BASE_URL=http://127.0.0.1:14407/v1 ./scripts/smoke.sh
 curl -fsS http://127.0.0.1:14407/healthz
 curl -fsS http://127.0.0.1:14407/v1/models | jq
