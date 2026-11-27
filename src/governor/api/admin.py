@@ -207,6 +207,58 @@ async def upstream_status(request: Request) -> dict[str, Any]:
     }
 
 
+@router.get("/governor/ui")
+async def status_ui(request: Request) -> Response:
+    state = request.app.state.gov
+    ranked = []
+    for profile_name, profile_cfg in state.cfg.profiles.items():
+        for model in candidates_for(state.catalog, profile_cfg)[:10]:
+            health = await state.health_store.get(model.id)
+            priors = state.cfg.priors.get(profile_name, {"*": 0.5})
+            prior_value = prior_for(model.id, dict(priors))
+            ranked.append(
+                f"<li><strong>{model.id}</strong> &middot; {profile_name} &middot; "
+                f"{health.state.value} &middot; prior "
+                f"{prior_value:.2f}"
+                "</li>"
+            )
+    ranking_html = "<br>".join(ranked)
+    health_states = {
+        model.id: (await state.health_store.get(model.id)).state.value
+        for model in state.catalog[:100]
+    }
+    health_html = "<br>".join(
+        f"<li>{model_id}: {state_name}</li>" for model_id, state_name in health_states.items()
+    )
+    recent_failures = [
+        route
+        for route in state.route_legs.values()
+        if any(leg.get("status") != "ok" for leg in route)
+    ][-20:]
+    failures_html = (
+        "<br>".join(f"<li>{route}</li>" for route in recent_failures)
+        or "<li>No recent failures</li>"
+    )
+    html = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Governor Status</title>
+<style>
+body{{font-family:sans-serif;max-width:1000px;margin:auto;padding:1rem}}
+section{{border:1px solid #ddd;border-radius:.5rem;padding:1rem;margin:.75rem 0}}
+ul{{padding-left:1.2rem}}
+</style>
+<meta http-equiv=\"refresh\" content=\"30\"></head><body>
+<h1>Governor Status</h1>
+<section><h2>Rankings</h2><ul>{ranking_html or "<li>No candidates</li>"}</ul></section>
+<section><h2>Health</h2><ul>{health_html or "<li>No models</li>"}</ul></section>
+<section><h2>Recent failures</h2><ul>{failures_html}</ul></section>
+<section><h2>Upstream</h2><p>{state.cfg.upstream.name}: {state.cfg.upstream.base_url}</p>
+<p>Catalog size: {len(state.catalog)}</p></section>
+</body></html>"""
+    return Response(content=html, media_type="text/html")
+
+
 @router.get("/metrics")
 async def metrics() -> Response:
     return Response(
