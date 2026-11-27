@@ -19,13 +19,14 @@ from governor.db.models import (
     ScoreSnapshot,
     Upstream,
 )
+from governor.db.models import RouteTrace as RouteTraceRow
 from governor.router.scoring import (
     EvalOutcome,
     ProbeOutcome,
     RequestOutcome,
     ScoreBreakdown,
 )
-from governor.telemetry import RequestLeg
+from governor.telemetry import RequestLeg, RouteTrace
 
 
 @dataclass(frozen=True)
@@ -353,3 +354,67 @@ class RequestLogRepository:
                 ]
         except Exception:
             return []
+
+
+class RouteTraceRepository:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def insert_many(self, traces: list[RouteTrace]) -> None:
+        try:
+            async with self._session_factory() as session:
+                session.add_all(
+                    [
+                        RouteTraceRow(
+                            route_id=UUID(trace.route_id),
+                            profile=trace.profile,
+                            status=trace.status,
+                            primary_model=trace.primary_model,
+                            decision=trace.decision,
+                            legs=trace.legs,
+                            at=datetime.now(UTC),
+                        )
+                        for trace in traces
+                    ]
+                )
+                await session.commit()
+        except Exception:
+            return
+
+    async def get(self, route_id: str) -> dict[str, object] | None:
+        try:
+            async with self._session_factory() as session:
+                row = await session.get(
+                    RouteTraceRow,
+                    UUID(route_id),
+                )
+                if row is None:
+                    return None
+                return self._serialize(row)
+        except Exception:
+            return None
+
+    async def list_recent(self, limit: int = 50) -> list[dict[str, object]]:
+        try:
+            async with self._session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(RouteTraceRow).order_by(desc(RouteTraceRow.at)).limit(limit)
+                    )
+                ).scalars()
+                return [self._serialize(row) for row in rows]
+        except Exception:
+            return []
+
+    @staticmethod
+    def _serialize(row: RouteTraceRow) -> dict[str, object]:
+        legs = row.legs if isinstance(row.legs, list) else []
+        decision = row.decision if isinstance(row.decision, dict) else {}
+        return {
+            "route_id": str(row.route_id),
+            "profile": row.profile,
+            "status": row.status,
+            "primary_model": row.primary_model,
+            "decision": decision,
+            "legs": legs,
+        }

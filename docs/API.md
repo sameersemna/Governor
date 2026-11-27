@@ -46,8 +46,10 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | POST | `/governor/models/{id}/ban` `{reason}` | EXCLUDED |
 | POST | `/governor/models/{id}/unban` | back to UNKNOWN |
 | POST | `/governor/probe/{id}` | Run liveness (+capability with `?full=1`) now |
-| GET | `/governor/routes/{route_id}` | All legs of a request (forensics) |
-| GET | `/governor/decisions` | In-process System One/heuristic decision aggregates and recent traces |
+| GET | `/governor/routes/{route_id}` | All legs of a request (memory or durable forensics) |
+| GET | `/governor/requests` | Flattened request history from memory/durable route traces |
+| GET | `/governor/decisions` | System One/heuristic aggregates and recent memory/durable traces |
+| GET | `/governor/calibration` | Explicit labeled confidence/outcome calibration; no live HTTP-success labels |
 | GET | `/governor/upstream` | Upstream status, catalog size/time, class counts |
 | GET | `/governor/ui` | Live operations dashboard: overview, model inventory/detail, routes, requests, Prometheus metrics, Chat testing, and settings |
 | GET | `/metrics` | Prometheus |

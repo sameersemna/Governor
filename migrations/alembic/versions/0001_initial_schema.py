@@ -32,7 +32,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute(
         """
-        DROP TABLE IF EXISTS score_snapshots, eval_results, eval_runs,
+        DROP TABLE IF EXISTS route_traces, score_snapshots, eval_results, eval_runs,
         request_log, health_events, probe_results, models, upstreams CASCADE;
         """
     )

@@ -103,6 +103,18 @@ class RequestLog(Base):
     at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
 
 
+class RouteTrace(Base):
+    __tablename__ = "route_traces"
+
+    route_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    profile: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    primary_model: Mapped[str] = mapped_column(Text, nullable=False)
+    decision: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    legs: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
 class EvalRun(Base):
     __tablename__ = "eval_runs"
 

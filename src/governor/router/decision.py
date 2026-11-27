@@ -4,10 +4,8 @@ The decision model answers *typed questions* about the request; deterministic co
 answers into a route. If every decision model fails or exceeds ``decision.timeout_ms``,
 ``heuristic_decide`` is used. Routing must never block on the decision model.
 
-IMPORTANT: 9Router exposes Jev/Clef through its OpenAI chat-completions surface. The exact
-request/response shape they accept there is not yet verified. Run
-``scripts/probe_decision_model.py`` first (task P2-T1) and record the findings in
-docs/ROUTING.md §3 before implementing ``DecisionClient``.
+9Router exposes Jev/Clef through the native ``POST /v1/systemone`` surface. The wire format
+and fallback behavior are documented in docs/ROUTING.md §3.
 """
 
 from __future__ import annotations

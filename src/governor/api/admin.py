@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from governor.catalog import candidates_for, prior_for
 from governor.health import HealthState, ModelHealth
 from governor.probes import run_liveness_probe
+from governor.router.calibration import calibration_summary
 
 router = APIRouter()
 
@@ -183,6 +184,22 @@ async def route_detail(request: Request, route_id: str) -> dict[str, Any]:
     state = request.app.state.gov
     legs = state.route_legs.get(route_id)
     if legs is None:
+        repository = getattr(state, "route_trace_repository", None)
+        if repository is not None:
+            durable = await repository.get(route_id)
+            if durable is not None:
+                return {
+                    "route_id": str(durable["route_id"]),
+                    "decision": (
+                        dict(durable["decision"])
+                        if isinstance(durable.get("decision"), dict)
+                        else {}
+                    ),
+                    "legs": (
+                        list(durable["legs"]) if isinstance(durable.get("legs"), list) else []
+                    ),
+                }
+    if legs is None:
         raise HTTPException(status_code=404, detail=f"Unknown route: {route_id}")
     return {
         "route_id": route_id,
@@ -195,7 +212,7 @@ async def route_detail(request: Request, route_id: str) -> dict[str, Any]:
 async def route_list(request: Request) -> list[dict[str, Any]]:
     _guard(request)
     state = request.app.state.gov
-    return [
+    memory_routes = [
         {
             "route_id": route_id,
             "decision": state.route_decisions.get(route_id, {}),
@@ -203,6 +220,75 @@ async def route_list(request: Request) -> list[dict[str, Any]]:
         }
         for route_id, legs in reversed(list(state.route_legs.items()))
     ]
+    durable_routes: list[dict[str, Any]] = []
+    repository = getattr(state, "route_trace_repository", None)
+    if repository is not None:
+        durable_routes = await repository.list_recent(limit=50)
+    by_route: dict[str, dict[str, Any]] = {
+        str(route["route_id"]): dict(route) for route in durable_routes
+    }
+    for route in memory_routes:
+        by_route[str(route["route_id"])] = route
+    return list(by_route.values())
+
+
+@router.get("/governor/requests")
+async def request_list(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    memory_routes = [
+        {
+            "route_id": route_id,
+            "decision": state.route_decisions.get(route_id, {}),
+            "legs": legs,
+        }
+        for route_id, legs in reversed(list(state.route_legs.items()))
+    ]
+    durable_routes: list[dict[str, Any]] = []
+    repository = getattr(state, "route_trace_repository", None)
+    if repository is not None:
+        durable_routes = await repository.list_recent(limit=50)
+    by_route: dict[str, dict[str, Any]] = {
+        str(route["route_id"]): dict(route) for route in durable_routes
+    }
+    for route in memory_routes:
+        by_route[str(route["route_id"])] = route
+
+    requests: list[dict[str, Any]] = []
+    for route in by_route.values():
+        legs = route.get("legs")
+        leg_list = legs if isinstance(legs, list) else []
+        leg = next(
+            (
+                item
+                for item in reversed(leg_list)
+                if isinstance(item, dict) and item.get("leg_role") in {"primary", "fallback"}
+            ),
+            leg_list[0] if leg_list else {},
+        )
+        leg_payload = leg if isinstance(leg, dict) else {}
+        requests.append(
+            {
+                "route_id": str(route["route_id"]),
+                "profile": (
+                    str(leg_payload["profile"])
+                    if leg_payload.get("profile") is not None
+                    else str(route.get("profile") or "")
+                ),
+                "model_id": (
+                    str(leg_payload["model_id"])
+                    if leg_payload.get("model_id") is not None
+                    else str(route.get("primary_model") or "")
+                ),
+                "status": str(leg_payload.get("status") or route.get("status") or "unknown"),
+                "ok": bool(leg_payload.get("ok")) if "ok" in leg_payload else False,
+                "decision": (
+                    dict(route["decision"]) if isinstance(route.get("decision"), dict) else {}
+                ),
+                "legs": leg_list,
+            }
+        )
+    return {"count": len(requests), "requests": requests}
 
 
 @router.get("/governor/decisions")
@@ -214,6 +300,18 @@ async def decision_summary(request: Request) -> dict[str, Any]:
         for route_id, decision in reversed(list(state.route_decisions.items()))
         if decision
     ]
+    repository = getattr(state, "route_trace_repository", None)
+    if repository is not None:
+        durable_routes = await repository.list_recent(limit=50)
+        durable_decisions = [
+            {"route_id": str(route["route_id"]), **dict(route["decision"])}
+            for route in durable_routes
+            if isinstance(route.get("decision"), dict)
+        ]
+        by_route = {str(row["route_id"]): row for row in decisions}
+        for row in durable_decisions:
+            by_route.setdefault(str(row["route_id"]), row)
+        decisions = list(by_route.values())
     return {
         "count": len(decisions),
         "sources": dict(Counter(str(d.get("source") or "unknown") for d in decisions)),
@@ -225,6 +323,21 @@ async def decision_summary(request: Request) -> dict[str, Any]:
         ),
         "attempts": sum(len(d.get("attempted_models") or []) for d in decisions),
         "routes": decisions[:50],
+    }
+
+
+@router.get("/governor/calibration")
+async def calibration(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    summary = calibration_summary(getattr(state, "calibration_pairs", []))
+    return {
+        "sample_count": summary.sample_count,
+        "mean_confidence": summary.mean_confidence,
+        "mean_outcome": summary.mean_outcome,
+        "brier_score": summary.brier_score,
+        "basis": "labeled_eval_or_verified_human_outcome",
+        "http_success_excluded": True,
     }
 
 
@@ -844,8 +957,8 @@ canvas { width:100%!important;height:100%!important; }
     <article class="card" style="margin-top:14px">
       <div class="card-head"><h2>Recent decision traces</h2><span class="muted">in-process</span></div>
       <div class="table-wrap"><table class="routes-table">
-        <thead><tr><th>Route ID</th><th>Source</th><th>Task</th><th>Complexity</th><th>Confidence</th><th>Cache</th><th>Duration</th></tr></thead>
-        <tbody id="decision-trace-table"><tr><td colspan="7" class="empty-state">No System One decisions recorded</td></tr></tbody>
+        <thead><tr><th>Route ID</th><th>Mode</th><th>Source</th><th>Task</th><th>Complexity</th><th>Confidence</th><th>Cache</th><th>Duration</th></tr></thead>
+        <tbody id="decision-trace-table"><tr><td colspan="8" class="empty-state">No System One decisions recorded</td></tr></tbody>
       </table></div>
     </article>
   </section>
@@ -1122,7 +1235,6 @@ async function renderRoutes(){
       const ok=leg.ok===true;
       return `<tr><td class="route-id" title="${escapeHtml(route.route_id)}"><button class="row-link" type="button" data-route="${escapeHtml(route.route_id)}">${escapeHtml(route.route_id)}</button></td><td>${escapeHtml(profile)}</td><td class="model-filter">${escapeHtml(leg.model_id||"—")}</td><td>${escapeHtml(leg.status||"—")}</td><td class="${ok?"status-ok":"status-failed"}">${ok?"Success":"Failure"}</td></tr>`;
     }).join(""):'<tr><td colspan="5" class="empty-state">No route decisions recorded</td></tr>';
-    renderRequests(routes);
   }catch(e){
     document.getElementById("route-table").innerHTML='<tr><td colspan="5" class="empty-state">Route history unavailable</td></tr>';
   }
@@ -1178,8 +1290,17 @@ async function openRouteDetail(routeId){
   }
 }
 let routeRows=[];
-function renderRequests(routes){
-  routeRows=routes||[];
+async function renderRequests(){
+  try{
+    const payload=await getJson("/governor/requests");
+    routeRows=(payload.requests||[]).map(request=>({
+      route_id:request.route_id,
+      decision:request.decision||{},
+      legs:request.legs||[],
+    }));
+  }catch(e){
+    routeRows=[];
+  }
   applyRequestFilters();
 }
 function applyRequestFilters(){
@@ -1402,8 +1523,8 @@ async function renderDecisions(){
     const routes=summary.routes||[];
     document.getElementById("decision-trace-table").innerHTML=routes.length?routes.map(route=>{
       const confidence=route.confidence!==undefined?Math.round(Number(route.confidence)*100)+"%":"—";
-      return `<tr><td class="route-id"><button class="row-link" type="button" data-route="${escapeHtml(route.route_id)}">${escapeHtml(route.route_id)}</button></td><td>${escapeHtml(route.source||"unknown")}</td><td>${escapeHtml(route.task_type||"unknown")}</td><td>${escapeHtml(route.complexity||"unknown")}</td><td>${confidence}</td><td>${route.cache_hit?"Hit":"Miss"}</td><td>${route.duration_ms!==undefined?route.duration_ms+" ms":"—"}</td></tr>`;
-    }).join(""):'<tr><td colspan="7" class="empty-state">No System One decisions recorded</td></tr>';
+      return `<tr><td class="route-id"><button class="row-link" type="button" data-route="${escapeHtml(route.route_id)}">${escapeHtml(route.route_id)}</button></td><td>${escapeHtml(route.mode||route.route_integration||"task_scores")}</td><td>${escapeHtml(route.source||"unknown")}</td><td>${escapeHtml(route.task_type||"unknown")}</td><td>${escapeHtml(route.complexity||"unknown")}</td><td>${confidence}</td><td>${route.cache_hit?"Hit":"Miss"}</td><td>${route.duration_ms!==undefined?route.duration_ms+" ms":"—"}</td></tr>`;
+    }).join(""):'<tr><td colspan="8" class="empty-state">No System One decisions recorded</td></tr>';
   }catch(e){
     document.getElementById("decision-count").textContent="—";
     document.getElementById("decision-source-breakdown").innerHTML='<div class="empty-state">Decision evidence unavailable</div>';
@@ -1429,7 +1550,7 @@ function activateTab(tab){
   if(location.hash!=="#"+tab)history.replaceState(null,"","#"+tab);
   if(tab==="models")renderModels();
   if(tab==="routes")renderRoutes();
-  if(tab==="requests")renderRoutes();
+  if(tab==="requests")renderRequests();
   if(tab==="metrics")renderMetrics();
   if(tab==="decisions")renderDecisions();
   if(tab==="chat"){

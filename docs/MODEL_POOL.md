@@ -91,4 +91,5 @@ capabilities and verifies tools/vision with probes (P2-T2). Things to watch:
   selection prefers a different provider before a different family, so a provider outage
   doesn't take down the whole chain.
 - Decision models available: two Jev 1.13 routes (`oc/`, `openrouter/`) and four Clef
-  routes (`ollama/`, `cf/`). Their wire format via 9Router is unverified (P2-T1).
+  routes (`ollama/`, `cf/`). P2-T1 verified that they use the native System One
+  `/v1/systemone` endpoint rather than normal chat completions.

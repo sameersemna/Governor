@@ -9,6 +9,7 @@ from governor.db.repositories import (
     EvalRepository,
     ProbeRepository,
     RequestLogRepository,
+    RouteTraceRepository,
 )
 from governor.router.decision import SystemOneDecisionClient
 from governor.router.features import extract
@@ -193,10 +194,13 @@ async def test_history_read_repositories_return_empty_on_offline_db() -> None:
     request_repo = RequestLogRepository(BrokenEngine())  # type: ignore[arg-type]
     probe_repo = ProbeRepository(BrokenEngine())  # type: ignore[arg-type]
     eval_repo = EvalRepository(BrokenEngine())  # type: ignore[arg-type]
+    trace_repo = RouteTraceRepository(BrokenEngine())  # type: ignore[arg-type]
 
     assert await request_repo.list_recent(limit=100) == []
     assert await probe_repo.list_recent(limit=100) == []
     assert await eval_repo.list_recent(limit=100) == []
+    assert await trace_repo.list_recent(limit=100) == []
+    assert await trace_repo.get("00000000-0000-0000-0000-000000000001") is None
 
 
 async def test_upstream_stream_chat_completion_timeout(

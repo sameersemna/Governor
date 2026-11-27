@@ -24,9 +24,9 @@ A model is a candidate only if **all** hold:
    `est_prompt_tokens * context_safety_margin + max_tokens ≤ context_window`
 5. health state is routable at `now` (§5)
 
-If the filter leaves nothing: relax step 2 for `coder` only if
-`TODO(question): allow paid fallback?` is answered yes; otherwise return 503 with a clear
-error listing why (no healthy vision model, etc.).
+If the filter leaves nothing, return 503 with a clear error listing why (no healthy vision
+model, etc.). `TODO(question): allow paid fallback for coder?` is unresolved, so this
+implementation does not relax step 2 or spend on paid models without an explicit answer.
 
 ## 3. Decision model (System One)
 
@@ -94,6 +94,9 @@ The returned `Decision` is no longer advisory-only. It is passed into route sele
 - `route_integration: off` disables System One calls and uses deterministic heuristics.
 - `enabled: false` also bypasses the System One chain and uses heuristics.
 
+No automatic canary promotion or rollback gate is active. Promotion requires explicit
+policy thresholds plus real labeled outcome evidence; neither is currently configured.
+
 Measured task rankings are recomputed every `scoring.recompute_interval_s` from recent
 Postgres request logs, probe results, and eval results. Request/probe/eval reads fail
 closed to empty evidence, while the last good in-memory score list remains available and
@@ -113,6 +116,8 @@ The admin UI exposes these traces through `Routes`, `Requests`, and `Decisions`.
 Calibration accuracy, downstream answer quality, shadow evaluations and canary effects
 are not reported until they are produced by a real labeled/evaluated dataset. Confidence
 values are therefore classifier confidence, not verified downstream success probability.
+`GET /governor/calibration` reports only explicitly labeled eval or verified-human outcome
+pairs. Upstream HTTP success is not treated as answer-quality evidence.
 
 P2-T7 stores the last route ID for the same session and text hash at
 `gov:lastreq:{session_key}` for `routing.client_retry_ttl_s`. A repeated request within
@@ -151,7 +156,10 @@ exponentially decayed (half-life 6 h), Beta(2,1) prior.
 **L — latency.** `0.7·(1 − clamp(ttft_p50 / 8 s)) + 0.3·clamp(tokens_per_s / 80)` over the
 last 24 h; unknown ⇒ 0.5.
 
-**C — cost.** free = 1.0, paid = 0.3 (until real prices are configured).
+**C — cost.** free = 1.0, paid = 0.3 unless
+`scoring.verified_model_prices` contains complete verified input/output USD-per-million
+values for that exact model. Incomplete or absent pricing remains 0.3; no daily paid-spend
+budget cap is active until real pricing and a cap policy are configured.
 
 ### 4.3 Selection
 

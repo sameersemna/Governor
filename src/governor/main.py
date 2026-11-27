@@ -26,6 +26,7 @@ from governor.db.repositories import (
     EvalRepository,
     ProbeRepository,
     RequestLogRepository,
+    RouteTraceRepository,
     ScoreSnapshotRepository,
 )
 from governor.health import HealthStore, RedisHealthAdapter
@@ -36,6 +37,8 @@ from governor.router.select import RedisPinStore
 from governor.telemetry import (
     RedisClientRetryTracker,
     RequestLeg,
+    RouteTrace,
+    RouteTraceWriter,
     TelemetryWriter,
 )
 from governor.upstream import UpstreamClient
@@ -63,6 +66,7 @@ class AppState:
         self.excluded_models: set[str] = set()
         self.route_legs: dict[str, list[dict[str, Any]]] = {}
         self.route_decisions: dict[str, dict[str, Any]] = {}
+        self.calibration_pairs: list[tuple[float, float]] = []
         self.database_engine = (
             create_database_engine(secrets.database_url) if secrets.database_url else None
         )
@@ -98,6 +102,9 @@ class AppState:
         self.request_log_repository = (
             RequestLogRepository(self.database_engine) if self.database_engine is not None else None
         )
+        self.route_trace_repository = (
+            RouteTraceRepository(self.database_engine) if self.database_engine is not None else None
+        )
         self.probe_repository = (
             ProbeRepository(self.database_engine) if self.database_engine is not None else None
         )
@@ -116,6 +123,15 @@ class AppState:
             self.telemetry = TelemetryWriter(drop_sink)
         else:
             self.telemetry = TelemetryWriter(request_log_repository.insert_many)
+
+        if self.route_trace_repository is None:
+
+            async def drop_trace_sink(traces: list[RouteTrace]) -> None:
+                return None
+
+            self.route_trace_writer = RouteTraceWriter(drop_trace_sink)
+        else:
+            self.route_trace_writer = RouteTraceWriter(self.route_trace_repository.insert_many)
 
     async def refresh_catalog(self) -> None:
         try:
@@ -174,6 +190,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await state.refresh_catalog()
         await state.telemetry.start()
+        await state.route_trace_writer.start()
         scheduler = GovernorScheduler(state, cfg)
         scheduler.start()
         try:
@@ -195,6 +212,7 @@ def create_app(
         await scheduler.shutdown()
         await state.decision_client.aclose()
         await state.telemetry.close()
+        await state.route_trace_writer.close()
         if state.database_engine is not None:
             await state.database_engine.dispose()
         await state.raw_redis.aclose()
@@ -226,7 +244,6 @@ def create_app(
 
     app.include_router(openai_router, prefix="/v1")
     app.include_router(admin_router)
-    # TODO(P2-T5): include governor.api.admin router (/governor/*) and /metrics
     return app
 
 

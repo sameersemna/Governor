@@ -7,6 +7,7 @@ from fakeredis import aioredis
 from governor.catalog import DeclaredCapabilities, UpstreamModel
 from governor.config import GovernorConfig
 from governor.errors import FailureClass
+from governor.router.calibration import calibration_summary
 from governor.router.scoring import (
     EvalOutcome,
     RequestOutcome,
@@ -216,3 +217,70 @@ async def test_materialize_scores_to_fakeredis_zset() -> None:
     assert await redis.ttl("gov:score:coder:debug") > 0
     assert await redis.hget("gov:scoreparts:coder:debug", "free/a")
     await redis.aclose()
+
+
+def test_cost_score_preserves_unknown_paid_and_configured_free_behavior(
+    cfg: GovernorConfig,
+) -> None:
+    free = model("free/a", tier="free")
+    unknown_paid = model("cl/paid", tier="paid")
+
+    scores = compute_scores(
+        models=[free, unknown_paid],
+        profile="coder",
+        task_type="debug",
+        priors={"*": 0.50},
+        weights=cfg.profiles["coder"].weights,
+        now=100000,
+        scoring_config=cfg.scoring,
+    )
+
+    by_id = {score.model_id: score for score in scores}
+    assert by_id["free/a"].cost == 1.0
+    assert by_id["cl/paid"].cost == 0.3
+
+
+def test_cost_score_uses_only_complete_verified_prices(
+    cfg: GovernorConfig,
+) -> None:
+    scoring = cfg.scoring.model_copy(deep=True)
+    scoring.verified_model_prices = {
+        "cl/known": {
+            "input_usd_per_million": 1.0,
+            "output_usd_per_million": 4.0,
+        },
+        "cl/incomplete": {
+            "input_usd_per_million": 1.0,
+        },
+    }
+    known = model("cl/known", tier="paid")
+    incomplete = model("cl/incomplete", tier="paid")
+
+    scores = compute_scores(
+        models=[known, incomplete],
+        profile="coder",
+        task_type="debug",
+        priors={"*": 0.50},
+        weights=cfg.profiles["coder"].weights,
+        now=100000,
+        scoring_config=scoring,
+    )
+
+    by_id = {score.model_id: score for score in scores}
+    assert by_id["cl/known"].cost == 0.875
+    assert by_id["cl/incomplete"].cost == 0.3
+
+
+def test_calibration_summary_uses_only_labeled_eval_outcomes() -> None:
+    summary = calibration_summary(
+        [
+            (0.9, 1.0),
+            (0.7, 1.0),
+            (0.2, 0.0),
+        ]
+    )
+
+    assert summary.sample_count == 3
+    assert summary.mean_confidence == 0.6
+    assert summary.mean_outcome == 2.0 / 3.0
+    assert summary.brier_score > 0.0

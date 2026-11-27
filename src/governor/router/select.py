@@ -288,6 +288,3 @@ def select_route(
         decision_attempted_models=decision.attempted_models if decision is not None else (),
         score_source=score_source,
     )
-
-
-# TODO(P1-T3): implement select_route(...)

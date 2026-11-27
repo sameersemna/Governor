@@ -36,7 +36,7 @@ catalog:
     - { class: chat }                                       # default
 
   # Cost tier per provider prefix (first path segment of the id).
-  # TODO(Sameer): confirm which prefixes bill real money. "cl" is assumed paid.
+  # TODO(question): confirm which prefixes bill real money. "cl" is currently assumed paid.
   tiers:
     default: free
     paid_prefixes: [cl]
@@ -171,3 +171,7 @@ scoring:
   recompute_interval_s: 60
   snapshot_interval_s: 900
   score_ttl_s: 600
+  # Empty until verified USD/token data is supplied. Unknown paid models stay at 0.3.
+  verified_model_prices: {}
+  unknown_paid_cost_score: 0.3
+  verified_cost_reference_usd_per_million: 40

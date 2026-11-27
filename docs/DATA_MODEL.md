@@ -11,6 +11,7 @@ Reference DDL: `migrations/0001_init.sql` (becomes Alembic revision 0001 in P1-T
 | `probe_results` | one per probe | probes | scoring (reliability/latency), admin |
 | `health_events` | one per state transition | health | admin, forensics |
 | `request_log` | one per upstream leg | telemetry writer (batched) | scoring, client-retry detection |
+| `route_traces` | one per client route | route trace writer (batched) | Routes, Requests, Decisions, forensics |
 | `eval_runs` / `eval_results` | nightly | eval runner | scoring (quality) |
 | `score_snapshots` | every 15 min per profile × task_type × model | scorer | dashboard, "why X?" |
 

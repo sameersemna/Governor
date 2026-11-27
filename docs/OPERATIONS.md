@@ -47,10 +47,10 @@ Governor admin and Prometheus endpoints every 30 seconds and requires no build s
 Use the sidebar to open dedicated views:
 
 - **Models**: searchable/rankable chat pool with health, priors, capabilities, probes, and ban controls
-- **Routes**: recent in-process route decisions with ordered upstream attempt timelines
+- **Routes**: recent route decisions with ordered upstream attempt timelines (memory + durable)
 - **Decisions**: System One/heuristic decision aggregates, source/task/complexity/cache/timeout evidence, and per-route decision pipeline traces
 - **Scoring**: task rankings combine static priors, request outcomes, probe reliability, eval results, and latency; Postgres/Redis failure falls back safely
-- **Requests**: filterable in-process request log with route IDs and outcome details
+- **Requests**: filterable memory/durable request history with route IDs and outcome details
 - **Metrics**: Prometheus-backed request, fallback, TTFT, and model-state metric breakdown
 - **Routes**: System One decision source, task type, complexity, cache/duration, chain attempts, and score source
 - **Chat**: test `coder`, `coder-high`, and `vision`; the response panel shows the actual upstream 9Router model, route ID, fallbacks, and routing reason

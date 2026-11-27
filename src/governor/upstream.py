@@ -44,7 +44,6 @@ class UpstreamClient:
         request_timeout: float | httpx.Timeout | None = None,
     ) -> httpx.Response:
         """Non-streaming call. Caller classifies failures (governor.errors)."""
-        # TODO(P1-T5): add telemetry hooks
         return await self._http.post(
             "chat/completions",
             json=body,

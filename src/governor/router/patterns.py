@@ -531,7 +531,3 @@ async def single(
         failures=failures,
         error_code="upstream_failed",
     )
-
-
-# TODO(P3-T2): cascade
-# TODO(P3-T3): critique

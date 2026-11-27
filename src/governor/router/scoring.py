@@ -94,6 +94,25 @@ def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
     return max(low, min(high, value))
 
 
+def _verified_cost_score(
+    model: UpstreamModel,
+    scoring_config: ScoringConfig,
+) -> float:
+    if model.tier == "free":
+        return 1.0
+    price = scoring_config.verified_model_prices.get(model.id)
+    if price is None:
+        return scoring_config.unknown_paid_cost_score
+    input_usd = price.get("input_usd_per_million")
+    output_usd = price.get("output_usd_per_million")
+    if input_usd is None or output_usd is None or input_usd < 0 or output_usd < 0:
+        return scoring_config.unknown_paid_cost_score
+    combined_usd = input_usd + output_usd
+    if combined_usd <= 0:
+        return 1.0
+    return _clamp(1.0 - (combined_usd / scoring_config.verified_cost_reference_usd_per_million))
+
+
 def _float_value(value: Any, default: float = 0.0) -> float:
     if isinstance(value, (int, float)):
         return float(value)
@@ -432,7 +451,7 @@ def compute_scores(
             now,
             cfg,
         )
-        cost = 1.0 if model.tier == "free" else 0.3
+        cost = _verified_cost_score(model, cfg)
         total = (
             _weight_value(weights, "quality") * quality
             + _weight_value(weights, "reliability") * reliability
@@ -479,6 +498,3 @@ async def materialize_scores(
         )
     await redis.expire(zkey, ttl_s)
     await redis.expire(parts_key, ttl_s)
-
-
-# TODO(P2-T3): implement compute_scores(...) -> list[ScoreBreakdown]

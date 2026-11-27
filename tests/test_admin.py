@@ -10,6 +10,30 @@ from governor.main import create_app
 from tests.fakes.fake_upstream import FakeUpstream
 
 
+async def test_admin_calibration_reports_no_unlabeled_evidence(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.get("/governor/calibration")
+
+    assert response.status_code == 200
+    assert response.json()["sample_count"] == 0
+    assert response.json()["basis"] == "labeled_eval_or_verified_human_outcome"
+
+
 async def test_admin_ranked_models_upstream_routes_and_metrics(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,
@@ -102,6 +126,147 @@ async def test_admin_route_list_and_safe_config(
     assert set(config.json()["profiles"]) == {"coder", "coder-high", "vision"}
     assert "api_keys" not in config.json()
     assert "database_url" not in config.json()
+
+
+async def test_admin_route_history_merges_durable_and_in_memory(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        app.state.gov.route_legs["memory-route"] = [
+            {
+                "leg_role": "primary",
+                "profile": "coder",
+                "model_id": "free/memory",
+                "status": "ok",
+                "ok": True,
+                "attempt": 1,
+            }
+        ]
+        app.state.gov.route_decisions["memory-route"] = {
+            "task_type": "debug",
+            "complexity": "normal",
+            "confidence": 0.9,
+            "source": "heuristic",
+        }
+
+        class FakeRouteTraceRepository:
+            async def list_recent(
+                self,
+                limit: int = 50,
+            ) -> list[dict[str, object]]:
+                return [
+                    {
+                        "route_id": "durable-route",
+                        "profile": "coder",
+                        "status": "ok",
+                        "primary_model": "free/durable",
+                        "decision": {
+                            "task_type": "code_gen",
+                            "source": "cache",
+                        },
+                        "legs": [
+                            {
+                                "leg_role": "primary",
+                                "profile": "coder",
+                                "model_id": "free/durable",
+                                "status": "ok",
+                                "ok": True,
+                            }
+                        ],
+                    }
+                ]
+
+            async def get(self, route_id: str) -> dict[str, object] | None:
+                if route_id == "durable-route":
+                    return {
+                        "route_id": "durable-route",
+                        "profile": "coder",
+                        "status": "ok",
+                        "primary_model": "free/durable",
+                        "decision": {"task_type": "code_gen", "source": "cache"},
+                        "legs": [
+                            {
+                                "leg_role": "primary",
+                                "profile": "coder",
+                                "model_id": "free/durable",
+                                "status": "ok",
+                                "ok": True,
+                            }
+                        ],
+                    }
+                return None
+
+        app.state.gov.route_trace_repository = FakeRouteTraceRepository()
+
+        routes = await client.get("/governor/routes")
+        durable_detail = await client.get("/governor/routes/durable-route")
+        decisions = await client.get("/governor/decisions")
+
+    assert routes.status_code == 200
+    assert {row["route_id"] for row in routes.json()} >= {
+        "memory-route",
+        "durable-route",
+    }
+    assert durable_detail.status_code == 200
+    assert durable_detail.json()["legs"][0]["model_id"] == "free/durable"
+    assert decisions.status_code == 200
+    assert decisions.json()["task_types"]["debug"] == 1
+    assert decisions.json()["task_types"]["code_gen"] == 1
+
+
+async def test_admin_requests_endpoint_uses_route_history(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        app.state.gov.route_legs["request-route"] = [
+            {
+                "leg_role": "primary",
+                "profile": "coder",
+                "model_id": "free/request-model",
+                "status": "ok",
+                "ok": True,
+                "attempt": 1,
+            }
+        ]
+        app.state.gov.route_decisions["request-route"] = {
+            "task_type": "debug",
+            "complexity": "normal",
+            "source": "heuristic",
+        }
+        requests = await client.get("/governor/requests")
+
+    assert requests.status_code == 200
+    assert requests.json()["count"] == 1
+    assert requests.json()["requests"][0]["route_id"] == "request-route"
+    assert requests.json()["requests"][0]["profile"] == "coder"
+    assert requests.json()["requests"][0]["model_id"] == "free/request-model"
+    assert requests.json()["requests"][0]["status"] == "ok"
 
 
 async def test_admin_model_detail_ban_and_unban(

@@ -151,6 +151,9 @@ class ScoringConfig(BaseModel):
     recompute_interval_s: int = 60
     snapshot_interval_s: int = 900
     score_ttl_s: int = 600
+    verified_model_prices: dict[str, dict[str, float]] = Field(default_factory=dict)
+    unknown_paid_cost_score: float = Field(default=0.3, ge=0.0, le=1.0)
+    verified_cost_reference_usd_per_million: float = Field(default=40.0, gt=0.0)
 
 
 class GovernorConfig(BaseModel):

@@ -86,6 +86,16 @@ class RequestLeg:
     truncated: bool | None = None
 
 
+@dataclass(frozen=True)
+class RouteTrace:
+    route_id: str
+    profile: str
+    status: str
+    primary_model: str
+    decision: dict[str, Any]
+    legs: list[dict[str, Any]]
+
+
 class InMemoryClientRetryTracker:
     def __init__(self, ttl_s: float = 90) -> None:
         self.ttl_s = ttl_s
@@ -210,6 +220,7 @@ class TelemetryWriter:
 
     async def close(self) -> None:
         self._closed = True
+        await self.flush()
         if self._task is not None:
             await self._task
 
@@ -242,4 +253,60 @@ class TelemetryWriter:
                 pass
 
 
-# TODO(P2-T5): Prometheus metrics
+class RouteTraceWriter:
+    """Batch route/decision traces into Postgres without touching the request path."""
+
+    def __init__(
+        self,
+        sink: Callable[[list[RouteTrace]], Awaitable[None]],
+        *,
+        batch_size: int = 100,
+        flush_interval_s: float = 1.0,
+    ) -> None:
+        self._sink = sink
+        self._batch_size = batch_size
+        self._flush_interval_s = flush_interval_s
+        self._queue: asyncio.Queue[RouteTrace] = asyncio.Queue()
+        self._task: asyncio.Task[None] | None = None
+        self._closed = False
+
+    async def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._loop())
+
+    async def enqueue(self, trace: RouteTrace) -> None:
+        await self._queue.put(trace)
+
+    async def close(self) -> None:
+        self._closed = True
+        await self.flush()
+        if self._task is not None:
+            await self._task
+
+    async def flush(self) -> None:
+        batch: list[RouteTrace] = []
+        while True:
+            try:
+                batch.append(self._queue.get_nowait())
+            except asyncio.QueueEmpty:
+                break
+        if batch:
+            await self._sink(batch)
+
+    async def _loop(self) -> None:
+        while not self._closed:
+            try:
+                trace = await asyncio.wait_for(
+                    self._queue.get(),
+                    timeout=self._flush_interval_s,
+                )
+                batch = [trace]
+                while len(batch) < self._batch_size:
+                    try:
+                        batch.append(self._queue.get_nowait())
+                    except asyncio.QueueEmpty:
+                        break
+                with suppress(Exception):
+                    await self._sink(batch)
+            except TimeoutError:
+                pass

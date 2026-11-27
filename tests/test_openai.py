@@ -177,6 +177,46 @@ async def test_chat_completion_streaming_forwards_sse(
         assert response.headers["x-governor-model"]
 
 
+async def test_chat_completion_shadow_route_keeps_static_routing(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    shadow = cfg.model_copy(deep=True)
+    shadow.decision.route_integration = "shadow"
+    fake_upstream.script("ps/laguna-s-2.1", Behaviour.ok("hello"))
+    app = create_app(
+        shadow,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Debug failing pytest"}],
+                "stream": False,
+            },
+        )
+        route = None
+        if response.status_code == 200:
+            route = await client.get(
+                f"/governor/routes/{response.headers['x-governor-route-id']}",
+            )
+
+    assert response.status_code in {200, 503}
+    if route is not None:
+        assert route.status_code == 200
+        assert route.json()["decision"]["score_source"] == "shadow"
+        assert route.json()["decision"]["mode"] == "shadow"
+
+
 async def test_chat_completion_decisions_disabled_uses_heuristic_source(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,

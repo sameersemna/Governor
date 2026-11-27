@@ -1,6 +1,6 @@
 # ADR-0003: System One decision models via 9Router, never blocking
 
-Status: accepted (wire format pending P2-T1) · 2026-11-26
+Status: accepted · 2026-11-26
 
 ## Context
 Jev (TypeSafe) and Clef are "System One" models: they answer typed questions with

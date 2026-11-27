@@ -22,6 +22,7 @@ from governor.telemetry import (
     FALLBACKS_TOTAL,
     REQUESTS_TOTAL,
     RequestLeg,
+    RouteTrace,
 )
 from governor.upstream import UpstreamClient
 
@@ -36,6 +37,26 @@ def _authorized(request: Request, secrets: Any) -> bool:
     if not authorization.lower().startswith("bearer "):
         return False
     return authorization.split(" ", 1)[1].strip() in keys
+
+
+async def _persist_route_trace(
+    state: Any,
+    *,
+    route_id: str,
+    profile: str,
+    status: str,
+    primary_model: str,
+) -> None:
+    await state.route_trace_writer.enqueue(
+        RouteTrace(
+            route_id=route_id,
+            profile=profile,
+            status=status,
+            primary_model=primary_model,
+            decision=state.route_decisions.get(route_id, {}),
+            legs=list(state.route_legs.get(route_id, [])),
+        )
+    )
 
 
 @router.post("/chat/completions", response_model=None)
@@ -124,6 +145,8 @@ async def chat_completions(
     state.route_legs[route_id] = []
     state.route_decisions[route_id] = {
         "created_at": time.time(),
+        "mode": cfg.decision.route_integration,
+        "route_integration": cfg.decision.route_integration,
         "task_type": decision.task_type,
         "complexity": decision.complexity,
         "confidence": decision.confidence,
@@ -175,6 +198,13 @@ async def chat_completions(
                 "attempt": 0,
                 "failure": "no_candidates",
             }
+        )
+        await _persist_route_trace(
+            state,
+            route_id=route_id,
+            profile=profile,
+            status="no_candidates",
+            primary_model="",
         )
         REQUESTS_TOTAL.labels(profile=profile, model="", outcome="no_candidates").inc()
         return JSONResponse(
@@ -248,6 +278,13 @@ async def chat_completions(
                     "failure": failure.value if failure is not None else result.error_code,
                 }
             )
+        await _persist_route_trace(
+            state,
+            route_id=route_id,
+            profile=profile,
+            status="upstream_failed",
+            primary_model=primary,
+        )
         REQUESTS_TOTAL.labels(
             profile=profile,
             model=primary,
@@ -312,6 +349,13 @@ async def chat_completions(
                 "failure": None,
             }
         )
+        await _persist_route_trace(
+            state,
+            route_id=route_id,
+            profile=profile,
+            status="ok",
+            primary_model=chosen,
+        )
 
         async def stream() -> Any:
             for chunk in chunks:
@@ -354,6 +398,13 @@ async def chat_completions(
         )
 
     if result.response is None:
+        await _persist_route_trace(
+            state,
+            route_id=route_id,
+            profile=profile,
+            status="upstream_failed",
+            primary_model=chosen,
+        )
         return JSONResponse(
             status_code=502,
             content={
