@@ -80,6 +80,26 @@ decisions, a hard total `decision.timeout_ms` budget, confidence-based complexit
 promotion, and feature overrides (`has_tools`/`tool_choice` to agentic and images to
 vision task types).
 
+### Decision-to-route integration
+
+The returned `Decision` is no longer advisory-only. It is passed into route selection:
+
+- `task_type` selects the in-memory task-specific score list materialized for
+  `(profile, task_type)`.
+- `task_scores` are blended with static priors by `decision.task_score_weight` (default
+  `0.35`) instead of replacing priors wholesale.
+- `route_integration: task_scores` is the default and enables the task-aware ranking.
+- `route_integration: shadow` records the decision and task-score reason but keeps routing
+  on static priors for canary/shadow observation.
+- `route_integration: off` disables System One calls and uses deterministic heuristics.
+- `enabled: false` also bypasses the System One chain and uses heuristics.
+
+The route trace stores task type, complexity, confidence, source, cache hit, duration,
+classifier-chain attempts, score source, and final route reason. Prometheus exposes
+`governor_decision_total`, `governor_decision_attempts_total`, and
+`governor_decision_duration_seconds`. Prompt text and route IDs are not used as metric
+labels.
+
 P2-T7 stores the last route ID for the same session and text hash at
 `gov:lastreq:{session_key}` for `routing.client_retry_ttl_s`. A repeated request within
 that window marks the upstream leg `client_retry=true`, which reduces its passive quality

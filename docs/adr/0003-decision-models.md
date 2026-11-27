@@ -17,6 +17,13 @@ Decisions API passthrough) is not yet verified.
 - On any failure: `heuristic_decide`. Routing never waits longer than the budget.
 - Request features override answers where they are certain (tools ⇒ agentic, images ⇒
   vision_*).
+- A decision is passed into route selection. Its task type chooses task-specific measured
+  scores; static priors remain the fallback and can be blended with measured scores.
+- `route_integration` controls whether decisions influence routing (`task_scores`),
+  are observed only (`shadow`), or are disabled (`off`). System One failures and Redis
+  failures always fall back to heuristics/static routing and never fail the client.
+- Each route records decision source, task type, complexity, confidence, cache state,
+  duration, classifier attempts, and score source for logs and the admin UI.
 
 ## Consequences
 The system works with zero decision models available (heuristics), and gets better when

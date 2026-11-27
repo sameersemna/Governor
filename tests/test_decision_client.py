@@ -68,6 +68,8 @@ async def test_decision_cache_hit_makes_zero_second_upstream_call(
     assert first.task_type == "debug"
     assert second.task_type == "debug"
     assert second.source == "cache"
+    assert second.cache_hit is True
+    assert second.attempted_models == ()
     assert calls == 1
 
 
@@ -106,6 +108,8 @@ async def test_decision_chain_falls_back_to_next_model(
 
     assert decision.task_type == "review"
     assert calls[:2] == cfg.decision.chain[:2]
+    assert decision.attempt_outcomes
+    assert decision.attempt_outcomes[-1] == (cfg.decision.chain[1], "success")
 
 
 async def test_decision_timeout_never_waits_more_than_budget(
@@ -138,6 +142,9 @@ async def test_decision_timeout_never_waits_more_than_budget(
 
     assert decision.source == "heuristic"
     assert decision.task_type == "debug"
+    assert decision.timeout is True
+    assert decision.attempt_outcomes
+    assert decision.attempt_outcomes[-1][1] == "timeout"
     assert elapsed < 0.2
 
 

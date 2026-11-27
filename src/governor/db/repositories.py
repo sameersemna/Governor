@@ -228,6 +228,9 @@ class RequestLogRepository:
                         stream=leg.stream,
                         ok=leg.ok,
                         failure=leg.failure,
+                        task_type=leg.task_type,
+                        complexity=leg.complexity,
+                        decision_source=leg.decision_source,
                         at=datetime.now(UTC),
                         client_retry=leg.client_retry,
                     )

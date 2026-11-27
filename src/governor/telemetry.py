@@ -44,6 +44,21 @@ MODEL_STATE = Gauge(
     "Governor model health state",
     ["model", "state"],
 )
+DECISION_TOTAL = Counter(
+    "governor_decision_total",
+    "Governor System One or heuristic decisions",
+    ["source", "task_type", "complexity", "cache_hit", "timeout"],
+)
+DECISION_ATTEMPTS_TOTAL = Counter(
+    "governor_decision_attempts_total",
+    "Governor decision-model chain attempts",
+    ["model", "outcome"],
+)
+DECISION_DURATION_SECONDS = Histogram(
+    "governor_decision_duration_seconds",
+    "Governor decision classification duration",
+    ["source"],
+)
 
 
 @dataclass(frozen=True)
@@ -57,6 +72,9 @@ class RequestLeg:
     ok: bool
     failure: str | None = None
     client_retry: bool = False
+    task_type: str | None = None
+    complexity: str | None = None
+    decision_source: str | None = None
 
 
 class InMemoryClientRetryTracker:

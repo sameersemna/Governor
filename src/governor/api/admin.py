@@ -184,7 +184,11 @@ async def route_detail(request: Request, route_id: str) -> dict[str, Any]:
     legs = state.route_legs.get(route_id)
     if legs is None:
         raise HTTPException(status_code=404, detail=f"Unknown route: {route_id}")
-    return {"route_id": route_id, "legs": legs}
+    return {
+        "route_id": route_id,
+        "decision": state.route_decisions.get(route_id, {}),
+        "legs": legs,
+    }
 
 
 @router.get("/governor/routes")
@@ -192,7 +196,11 @@ async def route_list(request: Request) -> list[dict[str, Any]]:
     _guard(request)
     state = request.app.state.gov
     return [
-        {"route_id": route_id, "legs": legs}
+        {
+            "route_id": route_id,
+            "decision": state.route_decisions.get(route_id, {}),
+            "legs": legs,
+        }
         for route_id, legs in reversed(list(state.route_legs.items()))
     ]
 
@@ -247,6 +255,8 @@ async def safe_config(request: Request) -> dict[str, Any]:
             "timeout_ms": cfg.decision.timeout_ms,
             "cache_ttl_s": cfg.decision.cache_ttl_s,
             "confidence_threshold": cfg.decision.confidence_threshold,
+            "route_integration": cfg.decision.route_integration,
+            "task_score_weight": cfg.decision.task_score_weight,
         },
     }
 
@@ -975,6 +985,7 @@ async function openRouteDetail(routeId){
   try{
     const route=await getJson("/governor/routes/"+encodeURIComponent(routeId));
     const legs=route.legs||[];
+    const decision=route.decision||{};
     const profile=legs.find(item=>item.profile)?.profile||"Unknown";
     const finalLeg=[...legs].reverse().find(item=>item.leg_role==="primary"||item.leg_role==="fallback")||legs[0]||{};
     const ok=finalLeg.ok===true;
@@ -982,6 +993,13 @@ async function openRouteDetail(routeId){
       const success=leg.ok===true;
       return `<div class="attempt ${success?"success":"failure"}"><div class="attempt-number">${escapeHtml(leg.attempt||1)}</div><div><strong>${escapeHtml(leg.model_id||"No model selected")}</strong><small>${escapeHtml(leg.status||"unknown")}${leg.failure?` · ${escapeHtml(leg.failure)}`:""}</small></div><span class="${success?"status-ok":"status-failed"}">${success?"OK":"Failed"}</span></div>`;
     }).join(""):'<div class="empty-state">No attempts recorded</div>';
+    const decisionAttempts=(decision.attempt_outcomes||decision.attempted_models||[]).map((item,index)=>{
+      if(typeof item==="string"){
+        return `<div class="attempt"><div class="attempt-number">${index+1}</div><div><strong>${escapeHtml(item)}</strong><small>Classifier chain</small></div><span class="muted">Attempted</span></div>`;
+      }
+      const success=item.outcome==="success";
+      return `<div class="attempt ${success?"success":"failure"}"><div class="attempt-number">${index+1}</div><div><strong>${escapeHtml(item.model)}</strong><small>${escapeHtml(item.outcome)}</small></div><span class="${success?"status-ok":"status-failed"}">${success?"OK":escapeHtml(item.outcome)}</span></div>`;
+    }).join("");
     document.getElementById("route-detail-content").innerHTML=`
       <div class="detail-section"><h3>Outcome</h3><div class="detail-grid">
         ${detailStat("Profile",profile)}
@@ -989,6 +1007,16 @@ async function openRouteDetail(routeId){
         ${detailStat("Leg count",legs.length)}
         ${detailStat("Pattern",legs.length&&legs.some(item=>item.status==="upstream_failed")?"Fallback-capable":"Single/unknown")}
       </div></div>
+      <div class="detail-section"><h3>System One decision</h3><div class="detail-grid">
+        ${detailStat("Task type",decision.task_type||"Unknown")}
+        ${detailStat("Complexity",decision.complexity||"Unknown")}
+        ${detailStat("Confidence",decision.confidence!==undefined?Math.round(decision.confidence*100)+"%":"Unknown")}
+        ${detailStat("Source",decision.source||"Unknown")}
+        ${detailStat("Cache",decision.cache_hit?"Hit":"Miss")}
+        ${detailStat("Duration",decision.duration_ms!==undefined?decision.duration_ms+" ms":"Unknown")}
+        ${detailStat("Score source",decision.score_source||"prior")}
+        ${detailStat("Timeout",decision.timeout?"Yes":"No")}
+      </div>${decisionAttempts?`<div class="attempt-list" style="margin-top:10px">${decisionAttempts}</div>`:""}</div>
       <div class="detail-section"><h3>Attempt waterfall</h3><div class="attempt-list">${attempts}</div></div>`;
   }catch(e){
     document.getElementById("route-detail-content").innerHTML='<div class="empty-state">Route detail unavailable</div>';
@@ -1053,7 +1081,7 @@ async function renderMetrics(){
     const ranked=modelRows.length?modelRows:await getJson("/governor/models?profile=coder&task_type=debug");
     const healthy=ranked.filter(item=>item.health==="healthy").length;
     document.getElementById("metric-health-total").textContent=healthy;
-    const important=parsed.filter(row=>["governor_requests_total","governor_fallbacks_total","governor_ttft_seconds","governor_model_state"].some(name=>row.name===name||row.name.startsWith(name+"_"))).slice(0,100);
+    const important=parsed.filter(row=>["governor_requests_total","governor_fallbacks_total","governor_ttft_seconds","governor_model_state","governor_decision_total","governor_decision_attempts_total","governor_decision_duration_seconds"].some(name=>row.name===name||row.name.startsWith(name+"_"))).slice(0,160);
     document.getElementById("metric-freshness").textContent=new Date().toLocaleTimeString()+" scrape";
     document.getElementById("metric-table").innerHTML=important.length?important.map(row=>{
       const status=row.name.includes("_state")?"Gauge":row.name.includes("_seconds")?"Histogram":row.name.includes("_total")?"Counter":"Metric";

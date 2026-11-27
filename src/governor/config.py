@@ -89,6 +89,8 @@ class DecisionConfig(BaseModel):
     cache_ttl_s: int = 600
     hard_prompt_tokens: int = 30000
     confidence_threshold: float = 0.6
+    route_integration: Literal["off", "task_scores", "shadow"] = "task_scores"
+    task_score_weight: float = Field(default=0.35, ge=0.0, le=1.0)
     heuristic_confidence: HeuristicConfidenceConfig = Field(
         default_factory=HeuristicConfidenceConfig
     )

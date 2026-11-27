@@ -69,6 +69,8 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert html.count("<head>") == 1
     assert 'id="activityChart"' in html
     assert 'fetch("/metrics"' in html
+    assert "System One decision" in html
+    assert "governor_decision_total" in html
     assert "String.fromCharCode(10)" in html
     assert "String.fromCharCode(10,10)" in html
     assert "setInterval(refresh,30000)" in html

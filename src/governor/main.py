@@ -60,6 +60,7 @@ class AppState:
         self.catalog_loaded_at: float = 0.0
         self.excluded_models: set[str] = set()
         self.route_legs: dict[str, list[dict[str, Any]]] = {}
+        self.route_decisions: dict[str, dict[str, Any]] = {}
         self.database_engine = (
             create_database_engine(secrets.database_url) if secrets.database_url else None
         )

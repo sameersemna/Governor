@@ -41,6 +41,8 @@ async def test_admin_ranked_models_upstream_routes_and_metrics(
     assert upstream.json()["catalog_size"] == 625
     assert metrics.status_code == 200
     assert "governor_requests_total" in metrics.text
+    assert "governor_decision_total" in metrics.text
+    assert "governor_decision_duration_seconds" in metrics.text
     assert missing_route.status_code == 404
 
 
@@ -72,6 +74,15 @@ async def test_admin_route_list_and_safe_config(
                 "failure": None,
             }
         ]
+        app.state.gov.route_decisions["route-test"] = {
+            "task_type": "debug",
+            "complexity": "hard",
+            "confidence": 0.95,
+            "source": "oc/jev-1.13-free",
+            "cache_hit": False,
+            "duration_ms": 42,
+            "attempted_models": ["oc/jev-1.13-free"],
+        }
         routes = await client.get("/governor/routes")
         config = await client.get("/governor/config")
 
@@ -79,6 +90,9 @@ async def test_admin_route_list_and_safe_config(
     assert routes.json()[0]["route_id"] == "route-test"
     assert routes.json()[0]["legs"][0]["profile"] == "coder"
     assert routes.json()[0]["legs"][0]["model_id"] == "nvidia/test-model"
+    assert routes.json()[0]["decision"]["task_type"] == "debug"
+    assert routes.json()[0]["decision"]["complexity"] == "hard"
+    assert routes.json()[0]["decision"]["source"] == "oc/jev-1.13-free"
     assert config.status_code == 200
     assert set(config.json()["profiles"]) == {"coder", "coder-high", "vision"}
     assert "api_keys" not in config.json()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from governor.catalog import UpstreamModel
+from governor.catalog import DeclaredCapabilities, UpstreamModel
 from governor.config import GovernorConfig
 from governor.health import HealthState, ModelHealth
 from governor.router.features import extract
@@ -206,3 +206,86 @@ def test_live_healthy_model_beats_unknown_higher_prior(
         "gemini/gemini-3.5-flash-lite",
         "nvidia/poolside/laguna-xs-2.1",
     }
+
+
+def test_task_aware_scores_override_static_prior_ranking(
+    cfg: GovernorConfig,
+) -> None:
+    from governor.router.decision import Decision
+
+    faster = UpstreamModel(
+        id="provider/faster",
+        cls="chat",
+        tier="free",
+        provider="provider",
+        family="faster",
+        capabilities=DeclaredCapabilities(tools=True),
+        context_length=128000,
+    )
+    reliable = UpstreamModel(
+        id="provider/reliable",
+        cls="chat",
+        tier="free",
+        provider="provider",
+        family="reliable",
+        capabilities=DeclaredCapabilities(tools=True),
+        context_length=128000,
+    )
+    features = extract("coder", {"messages": [{"role": "user", "content": "Debug the crash"}]}, {})
+    decision = Decision(
+        task_type="debug",
+        complexity="hard",
+        confidence=0.95,
+        source="oc/jev-1.13-free",
+    )
+
+    route = select_route(
+        [faster, reliable],
+        cfg.profiles["coder"],
+        features,
+        priors={"*": 0.80, "*reliable*": 0.40, "*faster*": 0.40},
+        measured_scores={"provider/faster": 0.55, "provider/reliable": 0.91},
+        decision=decision,
+        task_score_weight=0.35,
+        now=100,
+    )
+
+    assert route.primary == "provider/reliable"
+    assert route.decision_task_type == "debug"
+    assert route.decision_complexity == "hard"
+    assert route.decision_source == "oc/jev-1.13-free"
+
+
+def test_task_score_absent_falls_back_to_static_prior(
+    cfg: GovernorConfig,
+) -> None:
+    higher_prior = UpstreamModel(
+        id="provider/higher",
+        cls="chat",
+        tier="free",
+        provider="provider",
+        family="higher",
+        capabilities=DeclaredCapabilities(tools=True),
+        context_length=128000,
+    )
+    lower_prior = UpstreamModel(
+        id="provider/lower",
+        cls="chat",
+        tier="free",
+        provider="provider",
+        family="lower",
+        capabilities=DeclaredCapabilities(tools=True),
+        context_length=128000,
+    )
+    features = extract("coder", {"messages": [{"role": "user", "content": "Fix bug"}]}, {})
+
+    route = select_route(
+        [lower_prior, higher_prior],
+        cfg.profiles["coder"],
+        features,
+        priors={"*higher*": 0.90, "*": 0.50},
+        now=100,
+    )
+
+    assert route.primary == "provider/higher"
+    assert route.score_source == "prior"

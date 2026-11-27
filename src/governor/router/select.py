@@ -18,6 +18,7 @@ from typing import Any
 from governor.catalog import UpstreamModel, prior_for
 from governor.config import ProfileConfig, RoutingConfig
 from governor.health import HealthState, ModelHealth, apply_time_transition, is_routable
+from governor.router.decision import Decision
 from governor.router.features import RequestFeatures
 
 
@@ -28,6 +29,14 @@ class Route:
     fallbacks: list[str] = field(default_factory=list)
     pattern: str = "single"
     reason: str = ""  # human-readable, logged and returned in x-governor-reason
+    decision_task_type: str | None = None
+    decision_complexity: str | None = None
+    decision_confidence: float | None = None
+    decision_source: str | None = None
+    decision_cache_hit: bool = False
+    decision_duration_ms: int = 0
+    decision_attempted_models: tuple[str, ...] = ()
+    score_source: str = "prior"
 
 
 class InMemoryPinStore:
@@ -68,6 +77,9 @@ def select_route(
     features: RequestFeatures,
     *,
     priors: Mapping[str, float],
+    decision: Decision | None = None,
+    measured_scores: Mapping[str, float] | None = None,
+    task_score_weight: float = 0.35,
     health_states: Mapping[str, ModelHealth] | None = None,
     routing_config: RoutingConfig | None = None,
     pinned_model: str | None = None,
@@ -157,17 +169,36 @@ def select_route(
             if states.get(model.id, ModelHealth(model_id=model.id)).state == HealthState.HEALTHY
             else 0,
             (
-                prior_for(model.id, dict(priors))
+                (1.0 - task_score_weight)
                 * (
-                    0.7
-                    if states.get(model.id, ModelHealth(model_id=model.id)).state
-                    == HealthState.DEGRADED
-                    else 1.0
+                    prior_for(model.id, dict(priors))
+                    * (
+                        0.7
+                        if states.get(model.id, ModelHealth(model_id=model.id)).state
+                        == HealthState.DEGRADED
+                        else 1.0
+                    )
+                    + cfg.verified_capability_bonus
+                    * (
+                        int(profile.requires.tools and model.verified_tools is True)
+                        + int(profile.requires.vision and model.verified_vision is True)
+                    )
                 )
-                + cfg.verified_capability_bonus
-                * (
-                    int(profile.requires.tools and model.verified_tools is True)
-                    + int(profile.requires.vision and model.verified_vision is True)
+                + task_score_weight * measured_scores.get(model.id, 0.0)
+                if measured_scores is not None and model.id in measured_scores
+                else (
+                    prior_for(model.id, dict(priors))
+                    * (
+                        0.7
+                        if states.get(model.id, ModelHealth(model_id=model.id)).state
+                        == HealthState.DEGRADED
+                        else 1.0
+                    )
+                    + cfg.verified_capability_bonus
+                    * (
+                        int(profile.requires.tools and model.verified_tools is True)
+                        + int(profile.requires.vision and model.verified_vision is True)
+                    )
                 )
             ),
             model.context,
@@ -176,7 +207,19 @@ def select_route(
         reverse=True,
     )
     primary = ranked[0]
-    route_reason = f"top static prior {prior_for(primary.id, dict(priors)):.2f}"
+    score_source = (
+        "measured-task"
+        if measured_scores is not None and bool(measured_scores) and primary.id in measured_scores
+        else "prior"
+    )
+    if score_source == "measured-task":
+        measured_score = None if measured_scores is None else measured_scores.get(primary.id)
+        route_reason = (
+            f"task score {decision.task_type if decision is not None else 'unknown'} "
+            f"{measured_score if measured_score is not None else 0.0:.2f}"
+        )
+    else:
+        route_reason = f"top static prior {prior_for(primary.id, dict(priors)):.2f}"
 
     pinned_candidate = (
         next((model for model in ranked if model.id == pinned_model), None)
@@ -236,6 +279,14 @@ def select_route(
         fallbacks=fallbacks,
         pattern=profile.pattern,
         reason=route_reason,
+        decision_task_type=decision.task_type if decision is not None else None,
+        decision_complexity=decision.complexity if decision is not None else None,
+        decision_confidence=decision.confidence if decision is not None else None,
+        decision_source=decision.source if decision is not None else None,
+        decision_cache_hit=decision.cache_hit if decision is not None else False,
+        decision_duration_ms=decision.duration_ms if decision is not None else 0,
+        decision_attempted_models=decision.attempted_models if decision is not None else (),
+        score_source=score_source,
     )
 
 

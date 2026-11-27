@@ -44,6 +44,11 @@ class Decision:
     complexity: Complexity
     confidence: float  # 0..1; below ~0.6 the router treats complexity one level higher
     source: str  # model id that decided, or "heuristic" / "cache"
+    cache_hit: bool = False
+    duration_ms: int = 0
+    attempted_models: tuple[str, ...] = ()
+    attempt_outcomes: tuple[tuple[str, str], ...] = ()
+    timeout: bool = False
 
 
 # The typed questions sent to the decision model (one prefill, one answer each).
@@ -137,6 +142,7 @@ class SystemOneDecisionClient:
                 complexity=complexity,
                 confidence=confidence,
                 source="cache",
+                cache_hit=True,
             )
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
             return None
@@ -272,6 +278,9 @@ class SystemOneDecisionClient:
 
         deadline_s = self.cfg.decision.timeout_ms / 1000
         started = time.monotonic()
+        attempted_models: list[str] = []
+        attempt_outcomes: list[tuple[str, str]] = []
+        timed_out = False
         try:
             async with asyncio.timeout(deadline_s):
                 for model in self.cfg.decision.chain:
@@ -279,32 +288,72 @@ class SystemOneDecisionClient:
                     remaining = deadline_s - elapsed
                     if remaining <= 0:
                         break
+                    attempted_models.append(model)
                     try:
                         response = await self._http.post(
                             "systemone",
                             json=self._systemone_body(features, model),
                             timeout=remaining,
                         )
-                    except (httpx.HTTPError, TimeoutError):
+                    except TimeoutError:
+                        attempt_outcomes.append((model, "timeout"))
+                        timed_out = True
+                        continue
+                    except httpx.TimeoutException:
+                        attempt_outcomes.append((model, "timeout"))
+                        timed_out = True
+                        continue
+                    except httpx.HTTPError:
+                        attempt_outcomes.append((model, "network"))
                         continue
                     if response.status_code >= 400:
+                        attempt_outcomes.append((model, f"http_{response.status_code}"))
                         continue
                     try:
                         payload = response.json()
                     except (ValueError, json.JSONDecodeError):
+                        attempt_outcomes.append((model, "parse_error"))
                         continue
                     if not isinstance(payload, dict):
+                        attempt_outcomes.append((model, "invalid_payload"))
                         continue
                     native = self._parse_native(payload, model)
                     if native is None:
+                        attempt_outcomes.append((model, "invalid_decision"))
                         continue
                     decision = self._apply_overrides(features, native)
                     await self._cache_set(features, decision)
+                    attempt_outcomes.append((model, "success"))
+                    decision = Decision(
+                        task_type=decision.task_type,
+                        complexity=decision.complexity,
+                        confidence=decision.confidence,
+                        source=decision.source,
+                        cache_hit=False,
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                        attempted_models=tuple(attempted_models),
+                        attempt_outcomes=tuple(attempt_outcomes),
+                        timeout=False,
+                    )
                     return decision
         except TimeoutError:
-            pass
+            timed_out = True
+            for model in attempted_models:
+                if not any(attempt_model == model for attempt_model, _ in attempt_outcomes):
+                    attempt_outcomes.append((model, "timeout"))
 
-        return heuristic_decide(features, self.cfg.decision)
+        heuristic = heuristic_decide(features, self.cfg.decision)
+        return Decision(
+            task_type=heuristic.task_type,
+            complexity=heuristic.complexity,
+            confidence=heuristic.confidence,
+            source="heuristic",
+            cache_hit=False,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            attempted_models=tuple(attempted_models),
+            attempt_outcomes=tuple(attempt_outcomes),
+            timeout=timed_out,
+        )
 
 
 DecisionClientImpl = SystemOneDecisionClient

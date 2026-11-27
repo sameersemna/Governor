@@ -50,6 +50,7 @@ Use the sidebar to open dedicated views:
 - **Routes**: recent in-process route decisions with ordered upstream attempt timelines
 - **Requests**: filterable in-process request log with route IDs and outcome details
 - **Metrics**: Prometheus-backed request, fallback, TTFT, and model-state metric breakdown
+- **Routes**: System One decision source, task type, complexity, cache/duration, chain attempts, and score source
 - **Chat**: test `coder`, `coder-high`, and `vision`; the response panel shows the actual upstream 9Router model, route ID, fallbacks, and routing reason
 - **Settings**: read-only server, upstream, routing, health, decision, and profile configuration
 

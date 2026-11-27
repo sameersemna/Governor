@@ -24,6 +24,9 @@ async def test_telemetry_writer_batches_to_fake_sink() -> None:
             pattern="single",
             stream=False,
             ok=True,
+            task_type="debug",
+            complexity="hard",
+            decision_source="oc/jev-1.13-free",
         )
     )
     await asyncio.sleep(0.03)

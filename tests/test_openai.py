@@ -133,6 +133,8 @@ async def test_chat_completion_non_stream_passes_through_headers_and_model(
         assert route is not None
         assert route.status_code == 200
         assert route.json()["legs"][0]["profile"] == "coder"
+        assert route.json()["decision"]["task_type"]
+        assert route.json()["decision"]["source"]
         assert route.json()["legs"][0]["attempt"] == 1
         assert "failure" in route.json()["legs"][0]
 
@@ -173,6 +175,46 @@ async def test_chat_completion_streaming_forwards_sse(
     if response.status_code == 200:
         assert b"hello" in body or b"[DONE]" in body
         assert response.headers["x-governor-model"]
+
+
+async def test_chat_completion_decisions_disabled_uses_heuristic_source(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    disabled = cfg.model_copy(deep=True)
+    disabled.decision.enabled = False
+    fake_upstream.script("ps/laguna-s-2.1", Behaviour.ok("hello"))
+    app = create_app(
+        disabled,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Debug failing pytest"}],
+                "stream": False,
+            },
+        )
+        if response.status_code == 200:
+            route = await client.get(
+                f"/governor/routes/{response.headers['x-governor-route-id']}",
+            )
+        else:
+            route = None
+
+    assert response.status_code in {200, 503}
+    if route is not None:
+        assert route.status_code == 200
+        assert route.json()["decision"]["source"] == "heuristic"
 
 
 async def test_chat_completion_unknown_profile_is_404(

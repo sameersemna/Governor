@@ -99,6 +99,8 @@ priors:
 # ---------------------------------------------------------------------------
 decision:
   enabled: true
+  route_integration: task_scores
+  task_score_weight: 0.35
   timeout_ms: 1200
   cache_ttl_s: 600
   hard_prompt_tokens: 30000

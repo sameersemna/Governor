@@ -11,10 +11,14 @@ from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from governor.catalog import UpstreamModel
+from governor.router.decision import heuristic_decide
 from governor.router.features import extract
 from governor.router.patterns import single
 from governor.router.select import select_route
 from governor.telemetry import (
+    DECISION_ATTEMPTS_TOTAL,
+    DECISION_DURATION_SECONDS,
+    DECISION_TOTAL,
     FALLBACKS_TOTAL,
     REQUESTS_TOTAL,
     RequestLeg,
@@ -86,16 +90,29 @@ async def chat_completions(
         features.last_user_text,
     )
     client_retry = previous_route is not None
-    await state.decision_client.decide(features)
+    if cfg.decision.enabled:
+        decision = await state.decision_client.decide(features)
+    else:
+        decision = heuristic_decide(features, cfg.decision)
     catalog: list[UpstreamModel] = state.catalog
     health_states = {model.id: await state.health_store.get(model.id) for model in catalog}
     now = time.time()
     pinned_model = await state.pin_store.get(features.session_key)
+    task_scores = {
+        score.model_id: score.total
+        for score in state.latest_scores.get((profile, decision.task_type), [])
+    }
+    routing_task_scores = task_scores or None
+    if cfg.decision.route_integration != "task_scores":
+        routing_task_scores = None
     route = select_route(
         catalog,
         cfg.profiles[profile],
         features,
         priors=cfg.priors.get(profile, {}),
+        decision=decision,
+        measured_scores=routing_task_scores,
+        task_score_weight=cfg.decision.task_score_weight,
         health_states=health_states,
         pinned_model=pinned_model,
         observation_counts=state.observation_counts,
@@ -105,6 +122,41 @@ async def chat_completions(
     )
     route_id = str(uuid.uuid4())
     state.route_legs[route_id] = []
+    state.route_decisions[route_id] = {
+        "task_type": decision.task_type,
+        "complexity": decision.complexity,
+        "confidence": decision.confidence,
+        "source": decision.source,
+        "cache_hit": decision.cache_hit,
+        "duration_ms": decision.duration_ms,
+        "attempted_models": list(decision.attempted_models),
+        "attempt_outcomes": [
+            {"model": model, "outcome": outcome} for model, outcome in decision.attempt_outcomes
+        ],
+        "timeout": decision.timeout,
+        "score_source": (
+            "shadow"
+            if cfg.decision.route_integration == "shadow"
+            else "disabled"
+            if cfg.decision.route_integration == "off"
+            else route.score_source
+        ),
+        "reason": route.reason,
+    }
+    DECISION_TOTAL.labels(
+        source=decision.source,
+        task_type=decision.task_type,
+        complexity=decision.complexity,
+        cache_hit=str(decision.cache_hit).lower(),
+        timeout=str(decision.timeout).lower(),
+    ).inc()
+    DECISION_DURATION_SECONDS.labels(source=decision.source).observe(decision.duration_ms / 1000)
+    if decision.attempt_outcomes:
+        for attempted_model, outcome in decision.attempt_outcomes:
+            DECISION_ATTEMPTS_TOTAL.labels(
+                model=attempted_model,
+                outcome=outcome,
+            ).inc()
     await state.retry_tracker.record(
         features.session_key,
         features.last_user_text,
@@ -172,6 +224,9 @@ async def chat_completions(
                 ok=False,
                 failure=result.error_code,
                 client_retry=client_retry,
+                task_type=decision.task_type,
+                complexity=decision.complexity,
+                decision_source=decision.source,
             )
         )
         attempted_models = [
@@ -275,6 +330,9 @@ async def chat_completions(
                 stream=True,
                 ok=True,
                 client_retry=client_retry,
+                task_type=decision.task_type,
+                complexity=decision.complexity,
+                decision_source=decision.source,
             )
         )
         REQUESTS_TOTAL.labels(profile=profile, model=chosen, outcome="ok").inc()
@@ -316,6 +374,9 @@ async def chat_completions(
             stream=False,
             ok=True,
             client_retry=client_retry,
+            task_type=decision.task_type,
+            complexity=decision.complexity,
+            decision_source=decision.source,
         )
     )
     for attempt, failed_model in enumerate(
