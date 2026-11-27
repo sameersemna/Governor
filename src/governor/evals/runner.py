@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import hashlib
 import json
 import re
@@ -283,9 +284,32 @@ class ReplayRunner:
 
         async def one(task: EvalTask, model_id: str) -> ReplayResult:
             async with semaphore:
+                content: Any = task.prompt
+                if task.image:
+                    image_path = Path(task.image)
+                    if not image_path.is_absolute():
+                        image_path = ROOT / image_path
+                    if image_path.is_file():
+                        media_type = (
+                            "image/jpeg"
+                            if image_path.suffix.lower() in {".jpg", ".jpeg"}
+                            else "image/png"
+                        )
+                        content = [
+                            {"type": "text", "text": task.prompt},
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": (
+                                        f"data:{media_type};base64,"
+                                        f"{base64.b64encode(image_path.read_bytes()).decode('ascii')}"
+                                    )
+                                },
+                            },
+                        ]
                 body: dict[str, Any] = {
                     "model": model_id,
-                    "messages": [{"role": "user", "content": task.prompt}],
+                    "messages": [{"role": "user", "content": content}],
                     "stream": False,
                     "max_tokens": 512,
                 }
@@ -348,13 +372,45 @@ def main() -> None:
     parser.add_argument("--models", nargs="*", default=None)
     parser.add_argument("--timeout-s", type=float)
     parser.add_argument("--answer-file", type=Path)
+    parser.add_argument("--base-url", default="http://zidan:20122/v1")
+    parser.add_argument("--api-key", default="")
     args = parser.parse_args()
 
     tasks = load_tasks(profile=args.profile)
     timeout_s = args.timeout_s or 60.0
     answer = args.answer_file.read_text(encoding="utf-8") if args.answer_file is not None else ""
     output: list[dict[str, Any]] = []
+    if args.models and not answer:
+        runner = ReplayRunner(
+            args.base_url,
+            api_key=args.api_key,
+        )
+
+        async def run_live_replay() -> list[ReplayResult]:
+            try:
+                return await runner.replay(
+                    tasks=representative_tasks(tasks),
+                    models=args.models,
+                    timeout_s=timeout_s,
+                    concurrency=2,
+                )
+            finally:
+                await runner.aclose()
+
+        replay_results = asyncio.run(run_live_replay())
+        output = [
+            {
+                "task_id": result.task_id,
+                "model_id": result.model_id,
+                "passed": result.passed,
+                "score": result.score,
+                "detail": result.detail,
+            }
+            for result in replay_results
+        ]
     for task in tasks:
+        if args.models and not answer:
+            continue
         if answer:
             result = grade_task(task, answer, timeout_s)
         else:

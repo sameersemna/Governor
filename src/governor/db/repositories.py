@@ -368,8 +368,8 @@ class RouteTraceRepository:
     async def insert_many(self, traces: list[RouteTrace]) -> None:
         try:
             async with self._session_factory() as session:
-                session.add_all(
-                    [
+                for trace in traces:
+                    await session.merge(
                         RouteTraceRow(
                             route_id=UUID(trace.route_id),
                             profile=trace.profile,
@@ -379,9 +379,7 @@ class RouteTraceRepository:
                             legs=trace.legs,
                             at=datetime.now(UTC),
                         )
-                        for trace in traces
-                    ]
-                )
+                    )
                 await session.commit()
         except Exception:
             return
@@ -436,21 +434,46 @@ class RouteOutcomeRepository:
         confidence: float,
         outcome: float,
         basis: str,
+        model_id: str | None = None,
+        profile: str | None = None,
+        task_type: str | None = None,
     ) -> None:
         try:
             async with self._session_factory() as session:
-                session.add(
+                await session.merge(
                     RouteOutcomeRow(
                         route_id=UUID(route_id),
                         confidence=confidence,
                         outcome=outcome,
                         basis=basis,
+                        model_id=model_id,
+                        profile=profile,
+                        task_type=task_type,
                         at=datetime.now(UTC),
                     )
                 )
                 await session.commit()
         except Exception:
             return
+
+    async def get(self, route_id: str) -> dict[str, object] | None:
+        try:
+            async with self._session_factory() as session:
+                row = await session.get(RouteOutcomeRow, UUID(route_id))
+                if row is None:
+                    return None
+                return {
+                    "route_id": str(row.route_id),
+                    "confidence": float(row.confidence),
+                    "outcome": float(row.outcome),
+                    "basis": row.basis,
+                    "at": row.at.timestamp(),
+                    "model_id": row.model_id,
+                    "profile": row.profile,
+                    "task_type": row.task_type,
+                }
+        except Exception:
+            return None
 
     async def list_recent(self, limit: int = 10000) -> list[dict[str, object]]:
         try:
@@ -467,6 +490,9 @@ class RouteOutcomeRepository:
                         "outcome": float(row.outcome),
                         "basis": row.basis,
                         "at": row.at.timestamp(),
+                        "model_id": row.model_id,
+                        "profile": row.profile,
+                        "task_type": row.task_type,
                     }
                     for row in rows
                 ]

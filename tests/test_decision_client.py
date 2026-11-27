@@ -8,7 +8,7 @@ import time
 import httpx
 from fakeredis import aioredis
 
-from governor.config import GovernorConfig
+from governor.config import GovernorConfig, Secrets
 from governor.router.decision import SystemOneDecisionClient
 from governor.router.features import extract
 
@@ -146,6 +146,79 @@ async def test_decision_timeout_never_waits_more_than_budget(
     assert decision.attempt_outcomes
     assert decision.attempt_outcomes[-1][1] == "timeout"
     assert elapsed < 0.2
+
+
+async def test_cached_decision_applies_current_feature_overrides(
+    cfg: GovernorConfig,
+) -> None:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json=native_decision("chat", "trivial", 0.9),
+        )
+
+    redis = aioredis.FakeRedis(decode_responses=True)
+    client = SystemOneDecisionClient(
+        cfg,
+        redis=redis,
+        transport=httpx.MockTransport(handler),
+    )
+    first = extract(
+        "coder",
+        {"messages": [{"role": "user", "content": "Call a tool"}]},
+        {},
+    )
+    with_tools = extract(
+        "coder",
+        {
+            "messages": [{"role": "user", "content": "Call a tool"}],
+            "tools": [{"type": "function", "function": {"name": "run"}}],
+        },
+        {},
+    )
+    try:
+        initial = await client.decide(first)
+        cached = await client.decide(with_tools)
+    finally:
+        await client.aclose()
+        await redis.aclose()
+
+    assert initial.task_type == "chat"
+    assert cached.source == "cache"
+    assert cached.task_type == "agentic"
+
+
+async def test_decision_client_uses_injected_upstream_api_key(
+    cfg: GovernorConfig,
+) -> None:
+    seen_authorization: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen_authorization.append(request.headers.get("authorization", ""))
+        return httpx.Response(
+            200,
+            json=native_decision("chat", "trivial", 0.9),
+        )
+
+    redis = aioredis.FakeRedis(decode_responses=True)
+    client = SystemOneDecisionClient(
+        cfg,
+        secrets=Secrets(upstream_api_key="injected-key"),
+        redis=redis,
+        transport=httpx.MockTransport(handler),
+    )
+    features = extract(
+        "coder",
+        {"messages": [{"role": "user", "content": "Simple question"}]},
+        {},
+    )
+    try:
+        await client.decide(features)
+    finally:
+        await client.aclose()
+        await redis.aclose()
+
+    assert seen_authorization == ["Bearer injected-key"]
 
 
 async def test_feature_overrides_native_agentic_and_vision_answers(

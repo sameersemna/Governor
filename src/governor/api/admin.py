@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import Counter
 from contextlib import suppress
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
@@ -33,13 +34,14 @@ class DownstreamOutcomeRequest(BaseModel):
 
 class ReplayRequest(BaseModel):
     profile: str = "coder"
-    models: list[str] = []
-    limit_per_task_type: int = 1
+    models: list[str] = Field(default_factory=list)
+    limit_per_task_type: int = Field(default=1, ge=1, le=8)
 
 
 class CanaryRequest(BaseModel):
     percent: float = Field(ge=0.0, le=1.0)
     minimum_samples: int = Field(default=100, ge=1)
+    model_id: str = ""
 
 
 def _authorized(request: Request) -> bool:
@@ -207,6 +209,10 @@ async def route_detail(request: Request, route_id: str) -> dict[str, Any]:
         if repository is not None:
             durable = await repository.get(route_id)
             if durable is not None:
+                outcome = state.route_outcomes.get(route_id)
+                outcome_repository = getattr(state, "route_outcome_repository", None)
+                if outcome is None and outcome_repository is not None:
+                    outcome = await outcome_repository.get(route_id)
                 return {
                     "route_id": str(durable["route_id"]),
                     "decision": (
@@ -217,13 +223,20 @@ async def route_detail(request: Request, route_id: str) -> dict[str, Any]:
                     "legs": (
                         list(durable["legs"]) if isinstance(durable.get("legs"), list) else []
                     ),
+                    "outcome": outcome,
                 }
     if legs is None:
         raise HTTPException(status_code=404, detail=f"Unknown route: {route_id}")
+    outcome = state.route_outcomes.get(route_id)
+    if outcome is None:
+        outcome_repository = getattr(state, "route_outcome_repository", None)
+        if outcome_repository is not None:
+            outcome = await outcome_repository.get(route_id)
     return {
         "route_id": route_id,
         "decision": state.route_decisions.get(route_id, {}),
         "legs": legs,
+        "outcome": state.route_outcomes.get(route_id),
     }
 
 
@@ -259,9 +272,27 @@ async def record_downstream_outcome(
     pair = (float(confidence), float(body.outcome))
     state.calibration_pairs.append(pair)
     state.calibration_pairs_by_route[route_id] = pair
+    legs = state.route_legs.get(route_id, [])
+    final_leg = next(
+        (
+            leg
+            for leg in reversed(legs)
+            if isinstance(leg, dict) and leg.get("leg_role") in {"primary", "fallback"}
+        ),
+        legs[-1] if legs else {},
+    )
+    final_leg = final_leg if isinstance(final_leg, dict) else {}
+    model_id = final_leg.get("model_id")
+    profile = final_leg.get("profile") or (
+        str(decision.get("profile")) if isinstance(decision.get("profile"), str) else None
+    )
+    task_type = decision.get("task_type")
     state.route_outcomes[route_id] = {
         "outcome": float(body.outcome),
         "basis": body.basis,
+        "model_id": model_id,
+        "profile": profile,
+        "task_type": task_type,
     }
     state.route_outcome_samples.append((float(body.outcome), time.time()))
     if state.experiment_state.get("mode") == "canary":
@@ -299,6 +330,9 @@ async def record_downstream_outcome(
             confidence=float(confidence),
             outcome=float(body.outcome),
             basis=body.basis,
+            model_id=str(model_id) if isinstance(model_id, str) else None,
+            profile=str(profile) if isinstance(profile, str) else None,
+            task_type=str(task_type) if isinstance(task_type, str) else None,
         )
     return {
         "route_id": route_id,
@@ -445,6 +479,21 @@ async def decision_graph(request: Request) -> dict[str, Any]:
                 state.route_decisions.setdefault(route_id, decision)
             if isinstance(legs, list):
                 state.route_legs.setdefault(route_id, legs)
+    outcome_repository = getattr(state, "route_outcome_repository", None)
+    if outcome_repository is not None:
+        for outcome in await outcome_repository.list_recent(limit=10000):
+            route_id = str(outcome["route_id"])
+            state.route_outcomes.setdefault(
+                route_id,
+                {
+                    "outcome": outcome["outcome"],
+                    "basis": outcome["basis"],
+                    "model_id": outcome["model_id"],
+                    "profile": outcome["profile"],
+                    "task_type": outcome["task_type"],
+                    "at": outcome["at"],
+                },
+            )
 
     for route_id, decision in reversed(list(state.route_decisions.items())):
         if not decision:
@@ -518,7 +567,16 @@ async def decision_graph(request: Request) -> dict[str, Any]:
             {
                 "id": outcome_node,
                 "kind": "outcome",
-                "label": "success" if outcome_ok else str(final_leg.get("status") or "unknown"),
+                "label": (
+                    f"{recorded_outcome['basis']} {float(recorded_outcome['outcome']):.2f}"
+                    if isinstance(
+                        recorded_outcome := state.route_outcomes.get(route_id),
+                        dict,
+                    )
+                    else "success"
+                    if outcome_ok
+                    else str(final_leg.get("status") or "unknown")
+                ),
                 "route_id": route_id,
             }
         )
@@ -545,6 +603,7 @@ async def configure_canary(request: Request, body: CanaryRequest) -> dict[str, A
     state.experiment_state["mode"] = "canary"
     state.experiment_state["canary_percent"] = body.percent
     state.experiment_state["minimum_samples"] = body.minimum_samples
+    state.experiment_state["canary_model_id"] = body.model_id
     state.experiment_state["rollback_active"] = False
     return dict(state.experiment_state)
 
@@ -627,7 +686,7 @@ async def _execute_replay_background(state: Any, run_id: str) -> None:
     runner = ReplayRunner(
         state.cfg.upstream.base_url,
         api_key=state.secrets.upstream_api_key,
-        transport=state.upstream._http._transport,
+        transport=getattr(state, "upstream_transport", None),
     )
     try:
         results = await asyncio.wait_for(
@@ -680,6 +739,9 @@ async def _execute_replay_background(state: Any, run_id: str) -> None:
     except TimeoutError:
         run["status"] = "timeout"
         run["results"] = []
+    except asyncio.CancelledError:
+        run["status"] = "canceled"
+        run["results"] = []
     except Exception:
         run["status"] = "failed"
         run["results"] = []
@@ -691,7 +753,6 @@ async def _execute_replay_background(state: Any, run_id: str) -> None:
 async def execute_replay(
     request: Request,
     run_id: str,
-    background_tasks: BackgroundTasks,
 ) -> dict[str, Any]:
     _guard(request)
     state = request.app.state.gov
@@ -705,7 +766,28 @@ async def execute_replay(
     if not models:
         raise HTTPException(status_code=400, detail="Replay requires at least one model")
     run["status"] = "running"
-    background_tasks.add_task(_execute_replay_background, state, run_id)
+    task = asyncio.create_task(_execute_replay_background(state, run_id))
+    state.replay_tasks[run_id] = task
+
+    def replay_done(completed: asyncio.Task[None]) -> None:
+        state.replay_tasks.pop(run_id, None)
+
+    task.add_done_callback(replay_done)
+    return dict(run)
+
+
+@router.post("/governor/evals/replay/{run_id}/cancel")
+async def cancel_replay(request: Request, run_id: str) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    run = state.replay_runs.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Unknown replay run")
+    task = state.replay_tasks.get(run_id)
+    if task is not None and not task.done():
+        task.cancel()
+    run["status"] = "canceled"
+    run["results"] = []
     return dict(run)
 
 
@@ -819,6 +901,7 @@ async def upstream_status(request: Request) -> dict[str, Any]:
 
 @router.get("/governor/ui")
 async def status_ui(request: Request) -> Response:
+    _guard(request)
     state = request.app.state.gov
     catalog_count = len(state.catalog)
     chat_count = sum(model.cls == "chat" for model in state.catalog)
@@ -1366,6 +1449,7 @@ canvas { width:100%!important;height:100%!important; }
       <div class="toolbar">
         <input class="search" id="replay-models" type="text" placeholder="Comma-separated upstream model IDs" aria-label="Replay model IDs">
         <button class="icon-button" id="replay-run" type="button">Queue & run</button>
+        <button class="icon-button" id="replay-cancel" type="button">Cancel latest</button>
       </div>
       <div id="replay-status" class="kv-list"><div class="empty-state">No replay runs</div></div>
     </article>
@@ -1961,10 +2045,12 @@ async function setExperiment(path,body){
   if(!response.ok){await refreshExperiments();return;}
   await refreshExperiments();
 }
+let replayLatestRunId="";
 async function refreshReplay(){
   try{
     const payload=await getJson("/governor/evals/replay");
     const runs=payload.runs||[];
+    replayLatestRunId=runs[0]?.run_id||"";
     document.getElementById("replay-status").innerHTML=runs.length?runs.slice(0,8).map(run=>{
       const results=run.results||[];
       const passed=results.filter(result=>result.passed).length;
@@ -1973,6 +2059,11 @@ async function refreshReplay(){
   }catch(e){
     document.getElementById("replay-status").innerHTML='<div class="empty-state">Replay status unavailable</div>';
   }
+}
+async function cancelReplay(){
+  if(!replayLatestRunId)return;
+  await fetch("/governor/evals/replay/"+encodeURIComponent(replayLatestRunId)+"/cancel",{method:"POST"});
+  await refreshReplay();
 }
 async function runReplay(){
   const input=document.getElementById("replay-models");
@@ -2113,6 +2204,7 @@ document.getElementById("refresh-config").addEventListener("click",renderConfig)
 document.getElementById("refresh-metrics").addEventListener("click",renderMetrics);
 document.getElementById("refresh-decisions").addEventListener("click",()=>{renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();});
 document.getElementById("replay-run").addEventListener("click",runReplay);
+document.getElementById("replay-cancel").addEventListener("click",cancelReplay);
 document.getElementById("experiment-shadow").addEventListener("click",()=>setExperiment("/governor/experiments/shadow"));
 document.getElementById("experiment-canary").addEventListener("click",()=>setExperiment("/governor/experiments/canary",{percent:0.10,minimum_samples:100}));
 document.getElementById("experiment-rollback").addEventListener("click",()=>setExperiment("/governor/experiments/rollback"));

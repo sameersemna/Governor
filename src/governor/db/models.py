@@ -122,6 +122,9 @@ class RouteOutcome(Base):
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
     outcome: Mapped[float] = mapped_column(Float, nullable=False)
     basis: Mapped[str] = mapped_column(Text, nullable=False)
+    model_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    profile: Mapped[str | None] = mapped_column(Text, nullable=True)
+    task_type: Mapped[str | None] = mapped_column(Text, nullable=True)
     at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
 
 

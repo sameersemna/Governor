@@ -217,6 +217,48 @@ async def test_chat_completion_shadow_route_keeps_static_routing(
         assert route.json()["decision"]["mode"] == "shadow"
 
 
+async def test_coder_high_cascade_pattern_is_dispatched(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+    monkeypatch,
+) -> None:
+    import governor.api.openai as openai_api
+    from governor.router.patterns import CascadeResult
+
+    called: list[str] = []
+
+    async def fake_cascade(*args, **kwargs):
+        called.append(str(kwargs["drafter"]))
+        return CascadeResult(
+            accepted=True,
+            answer="draft answer",
+            sse_text='data: {"choices":[{"delta":{"content":"draft answer"}}]}\n\n',
+            drafter=str(kwargs["drafter"]),
+            escalator=str(kwargs["escalator"]),
+        )
+
+    monkeypatch.setattr(openai_api, "cascade", fake_cascade)
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={"model": "coder-high", "messages": [{"role": "user", "content": "Build code"}]},
+        )
+
+    assert response.status_code in {200, 503}
+    assert len(called) == 1
+
+
 async def test_chat_completion_canary_holds_until_labeled_samples_exist(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,
@@ -297,6 +339,71 @@ async def test_chat_completion_decisions_disabled_uses_heuristic_source(
     if route is not None:
         assert route.status_code == 200
         assert route.json()["decision"]["source"] == "heuristic"
+
+
+async def test_chat_completion_forced_non_chat_model_is_rejected(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={"model": "coder", "messages": [{"role": "user", "content": "Hello"}]},
+            headers={"x-governor-model": "free-kimi"},
+        )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "invalid_forced_model"
+
+
+async def test_chat_completion_cut_stream_records_protocol_not_ok(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    fake_upstream.script("ps/laguna-s-2.1", Behaviour.cut_stream("partial "))
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+        client.stream(
+            "POST",
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Stream hello"}],
+                "stream": True,
+            },
+        ) as response,
+    ):
+        body = await response.aread()
+        route_id = response.headers.get("x-governor-route-id")
+        route = await client.get(f"/governor/routes/{route_id}") if route_id else None
+
+    assert response.status_code == 200
+    assert b"protocol_error" in body
+    assert route is not None
+    assert route.status_code == 200
+    leg = route.json()["legs"][-1]
+    assert leg["ok"] is False
+    assert leg["failure"] == "protocol"
 
 
 async def test_chat_completion_unknown_profile_is_404(

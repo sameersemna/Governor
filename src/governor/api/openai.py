@@ -8,14 +8,17 @@ import uuid
 from contextlib import suppress
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from governor.catalog import UpstreamModel
+from governor.errors import FailureClass
+from governor.health import apply_time_transition, is_routable
 from governor.router.decision import heuristic_decide
 from governor.router.experiments import canary_is_enabled
 from governor.router.features import extract
-from governor.router.patterns import single
+from governor.router.patterns import cascade, critique, single
 from governor.router.select import select_route
 from governor.telemetry import (
     DECISION_ATTEMPTS_TOTAL,
@@ -69,6 +72,8 @@ async def chat_completions(
     x_governor_model: str | None = Header(default=None, alias="x-governor-model"),
 ) -> JSONResponse | StreamingResponse:
     secrets = getattr(getattr(request.app.state, "gov", None), "secrets", None)
+    state = request.app.state.gov
+    cfg = state.cfg
     if secrets is not None and not _authorized(request, secrets):
         return JSONResponse(
             status_code=401,
@@ -80,6 +85,22 @@ async def chat_completions(
                 }
             },
         )
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > cfg.server.max_request_body_bytes:
+                return JSONResponse(
+                    status_code=413,
+                    content={
+                        "error": {
+                            "message": "Request body too large",
+                            "type": "invalid_request_error",
+                            "code": "request_too_large",
+                        }
+                    },
+                )
+        except ValueError:
+            pass
     body = await request.json()
     if not isinstance(body, dict):
         return JSONResponse(
@@ -174,6 +195,107 @@ async def chat_completions(
         exploration_rate=cfg.routing.exploration_rate,
         now=now,
     )
+    if experiment_mode == "canary" and canary_enabled:
+        canary_model_id = str(
+            runtime_experiment.get("canary_model_id") or cfg.decision.canary_model_id
+        )
+        if canary_model_id:
+            canary_model = next(
+                (model for model in catalog if model.id == canary_model_id),
+                None,
+            )
+            canary_health = health_states.get(canary_model_id) if canary_model is not None else None
+            effective_canary_health = (
+                apply_time_transition(canary_health, now) if canary_health is not None else None
+            )
+            canary_tools = (
+                canary_model.verified_tools
+                if canary_model is not None and canary_model.verified_tools is not None
+                else canary_model.capabilities.tools
+                if canary_model is not None
+                else False
+            )
+            canary_vision = (
+                canary_model.verified_vision
+                if canary_model is not None and canary_model.verified_vision is not None
+                else canary_model.capabilities.vision
+                if canary_model is not None
+                else False
+            )
+            canary_valid = (
+                canary_model is not None
+                and canary_model.cls == "chat"
+                and (canary_model.tier == "free" or cfg.profiles[profile].allow_paid)
+                and (not cfg.profiles[profile].requires.tools or canary_tools)
+                and (not cfg.profiles[profile].requires.vision or canary_vision)
+                and (not features.has_images or canary_vision)
+                and (not features.has_tools or canary_tools)
+                and (effective_canary_health is None or is_routable(effective_canary_health, now))
+                and (
+                    not canary_model.context
+                    or canary_model.context
+                    >= int(
+                        features.est_prompt_tokens * cfg.routing.context_safety_margin
+                        + (features.max_tokens or 0)
+                    )
+                )
+            )
+            if canary_valid:
+                route.primary = canary_model_id
+                route.fallbacks = []
+                route.reason = "canary"
+                route.score_source = "canary"
+    if x_governor_model:
+        forced = next(
+            (model for model in catalog if model.id == x_governor_model),
+            None,
+        )
+        forced_healthy = (
+            await state.health_store.get(x_governor_model) if forced is not None else None
+        )
+        effective_forced_health = (
+            apply_time_transition(forced_healthy, now) if forced_healthy is not None else None
+        )
+        forced_tools = (
+            forced.verified_tools
+            if forced is not None and forced.verified_tools is not None
+            else forced.capabilities.tools
+            if forced is not None
+            else False
+        )
+        forced_vision = (
+            forced.verified_vision
+            if forced is not None and forced.verified_vision is not None
+            else forced.capabilities.vision
+            if forced is not None
+            else False
+        )
+        required_tokens = int(
+            features.est_prompt_tokens * cfg.routing.context_safety_margin
+            + (features.max_tokens or 0)
+        )
+        forced_invalid = (
+            forced is None
+            or forced.cls != "chat"
+            or (forced.tier == "paid" and not cfg.profiles[profile].allow_paid)
+            or (cfg.profiles[profile].requires.tools and not forced_tools)
+            or (cfg.profiles[profile].requires.vision and not forced_vision)
+            or (features.has_images and not forced_vision)
+            or (features.has_tools and not forced_tools)
+            or (forced.context and forced.context < required_tokens)
+            or (effective_forced_health is None or not is_routable(effective_forced_health, now))
+        )
+        if forced_invalid:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": {
+                        "message": "Forced model is unavailable or does not satisfy the profile",
+                        "type": "invalid_forced_model",
+                        "code": "invalid_forced_model",
+                    }
+                },
+            )
     route_id = str(uuid.uuid4())
     state.route_legs[route_id] = []
     state.route_decisions[route_id] = {
@@ -265,6 +387,236 @@ async def chat_completions(
     fallbacks = [] if x_governor_model else route.fallbacks
     upstream_body = dict(body)
     upstream_body["model"] = primary
+    if not x_governor_model and route.pattern == "cascade":
+        drafter = route.primary
+        escalator = route.fallbacks[0] if route.fallbacks else drafter
+        try:
+            cascade_result = await cascade(
+                state.upstream,
+                drafter=drafter,
+                escalator=escalator,
+                body=upstream_body,
+                draft_gate=lambda answer: bool(answer.strip()),
+                now=now,
+                ttft_deadline_s=cfg.routing.ttft_deadline_s,
+            )
+        except (httpx.HTTPError, TimeoutError, ValueError):
+            cascade_result = None
+        if cascade_result is not None:
+            chosen = escalator if cascade_result.escalator else drafter
+            state.route_legs[route_id].append(
+                {
+                    "leg_role": "draft",
+                    "profile": profile,
+                    "model_id": drafter,
+                    "status": "accepted" if cascade_result.accepted else "draft",
+                    "ok": cascade_result.accepted,
+                    "attempt": 1,
+                    "failure": None if cascade_result.accepted else "cascade_not_accepted",
+                }
+            )
+            if cascade_result.escalator:
+                state.route_legs[route_id].append(
+                    {
+                        "leg_role": "escalation",
+                        "profile": profile,
+                        "model_id": escalator,
+                        "status": "ok",
+                        "ok": True,
+                        "attempt": 2,
+                        "failure": None,
+                    }
+                )
+            await state.telemetry.enqueue(
+                RequestLeg(
+                    route_id=route_id,
+                    profile=profile,
+                    model_id=chosen,
+                    leg_role="escalation" if cascade_result.escalator else "draft",
+                    pattern="cascade",
+                    stream=bool(upstream_body.get("stream")),
+                    ok=cascade_result.accepted,
+                    failure=None if cascade_result.accepted else "cascade_not_accepted",
+                    client_retry=client_retry,
+                    task_type=decision.task_type,
+                    complexity=decision.complexity,
+                    decision_source=decision.source,
+                    session_key=features.session_key,
+                )
+            )
+            await _persist_route_trace(
+                state,
+                route_id=route_id,
+                profile=profile,
+                status="ok" if cascade_result.accepted else "upstream_failed",
+                primary_model=chosen,
+            )
+            if not cascade_result.accepted:
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "error": {
+                            "message": "Cascade pattern did not produce an accepted answer",
+                            "type": "upstream_failed",
+                            "code": "upstream_failed",
+                        }
+                    },
+                    headers={"x-governor-route-id": route_id, "x-governor-reason": route.reason},
+                )
+            await state.pin_store.set(features.session_key, chosen)
+            if upstream_body.get("stream") is True:
+                return StreamingResponse(
+                    iter([cascade_result.sse_text.encode("utf-8")]),
+                    status_code=200,
+                    media_type="text/event-stream",
+                    headers={
+                        "x-governor-model": chosen,
+                        "x-governor-route-id": route_id,
+                        "x-governor-fallbacks": "1" if cascade_result.escalator else "0",
+                        "x-governor-reason": route.reason,
+                    },
+                )
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "id": "chatcmpl-governor",
+                    "object": "chat.completion",
+                    "model": profile,
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": cascade_result.answer},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                },
+                headers={
+                    "x-governor-model": chosen,
+                    "x-governor-route-id": route_id,
+                    "x-governor-fallbacks": "1" if cascade_result.escalator else "0",
+                    "x-governor-reason": route.reason,
+                },
+            )
+
+    if not x_governor_model and profile == "coder-high" and decision.task_type == "review":
+        drafter = route.primary
+        drafter_model = next(
+            (model for model in catalog if model.id == drafter),
+            None,
+        )
+        critic = drafter
+        if drafter_model is not None:
+            critic = drafter
+            for model_id in route.fallbacks:
+                fallback_model = next(
+                    (model for model in catalog if model.id == model_id),
+                    None,
+                )
+                if fallback_model is not None and fallback_model.family != drafter_model.family:
+                    critic = model_id
+                    break
+        try:
+            critique_result = await critique(
+                state.upstream,
+                drafter=drafter,
+                critic=critic,
+                body=upstream_body,
+                now=now,
+                ttft_deadline_s=cfg.routing.ttft_deadline_s,
+                drafter_family=drafter_model.family if drafter_model is not None else None,
+                critic_family=(
+                    next(
+                        (model.family for model in catalog if model.id == critic),
+                        None,
+                    )
+                ),
+            )
+        except (httpx.HTTPError, TimeoutError, ValueError):
+            critique_result = None
+        if critique_result is not None:
+            chosen = drafter
+            state.route_legs[route_id].append(
+                {
+                    "leg_role": "drafter",
+                    "profile": profile,
+                    "model_id": drafter,
+                    "status": "ok" if critique_result.accepted else "upstream_failed",
+                    "ok": critique_result.accepted,
+                    "attempt": 1,
+                    "failure": None if critique_result.accepted else critique_result.error,
+                }
+            )
+            await state.telemetry.enqueue(
+                RequestLeg(
+                    route_id=route_id,
+                    profile=profile,
+                    model_id=drafter,
+                    leg_role="critic" if critic != drafter else "drafter",
+                    pattern="critique",
+                    stream=bool(upstream_body.get("stream")),
+                    ok=critique_result.accepted,
+                    failure=critique_result.error if not critique_result.accepted else None,
+                    client_retry=client_retry,
+                    task_type=decision.task_type,
+                    complexity=decision.complexity,
+                    decision_source=decision.source,
+                    session_key=features.session_key,
+                )
+            )
+            await _persist_route_trace(
+                state,
+                route_id=route_id,
+                profile=profile,
+                status="ok" if critique_result.accepted else "upstream_failed",
+                primary_model=drafter,
+            )
+            if not critique_result.accepted:
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "error": {
+                            "message": "Critique pattern did not produce an accepted answer",
+                            "type": "upstream_failed",
+                            "code": "upstream_failed",
+                        }
+                    },
+                    headers={"x-governor-route-id": route_id, "x-governor-reason": route.reason},
+                )
+            await state.pin_store.set(features.session_key, chosen)
+            if upstream_body.get("stream") is True:
+                return StreamingResponse(
+                    iter([critique_result.sse_text.encode("utf-8")]),
+                    status_code=200,
+                    media_type="text/event-stream",
+                    headers={
+                        "x-governor-model": chosen,
+                        "x-governor-route-id": route_id,
+                        "x-governor-fallbacks": "0",
+                        "x-governor-reason": route.reason,
+                    },
+                )
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "id": "chatcmpl-governor",
+                    "object": "chat.completion",
+                    "model": profile,
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": critique_result.answer},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                },
+                headers={
+                    "x-governor-model": chosen,
+                    "x-governor-route-id": route_id,
+                    "x-governor-fallbacks": "0",
+                    "x-governor-reason": route.reason,
+                },
+            )
+
     upstream: UpstreamClient = state.upstream
     primary_health = await state.health_store.get(primary)
     result = await single(
@@ -281,27 +633,31 @@ async def chat_completions(
         await state.health_store.set(model_health)
 
     if not result.ok:
-        await state.telemetry.enqueue(
-            RequestLeg(
-                route_id=route_id,
-                profile=profile,
-                model_id=primary,
-                leg_role="primary",
-                pattern=route.pattern,
-                stream=bool(upstream_body.get("stream")),
-                ok=False,
-                failure=result.error_code,
-                client_retry=client_retry,
-                task_type=decision.task_type,
-                complexity=decision.complexity,
-                decision_source=decision.source,
-                session_key=features.session_key,
-            )
-        )
+        for model_id in result.failures:
+            state.observation_counts[model_id] = state.observation_counts.get(model_id, 0) + 1
         attempted_models = [
             primary,
             *[model_id for model_id in fallbacks if model_id in result.failures],
         ]
+        for attempt, model_id in enumerate(attempted_models, start=1):
+            failure = result.failures.get(model_id)
+            await state.telemetry.enqueue(
+                RequestLeg(
+                    route_id=route_id,
+                    profile=profile,
+                    model_id=model_id,
+                    leg_role="fallback" if attempt > 1 else "primary",
+                    pattern=route.pattern,
+                    stream=bool(upstream_body.get("stream")),
+                    ok=False,
+                    failure=failure.value if failure is not None else result.error_code,
+                    client_retry=client_retry,
+                    task_type=decision.task_type,
+                    complexity=decision.complexity,
+                    decision_source=decision.source,
+                    session_key=features.session_key,
+                )
+            )
         for attempt, model_id in enumerate(attempted_models, start=1):
             failure = result.failures.get(model_id)
             state.route_legs[route_id].append(
@@ -353,17 +709,36 @@ async def chat_completions(
         )
 
     chosen = result.model_id
+    state.observation_counts[chosen] = state.observation_counts.get(chosen, 0) + 1
     fallback_count = len([model_id for model_id in fallbacks if model_id in result.failures])
     if not x_governor_model:
         await state.pin_store.set(features.session_key, chosen)
 
     if upstream_body.get("stream") is True:
         chunks = result.chunks
+        cut_stream = result.failures.get(chosen) == FailureClass.PROTOCOL
         for attempt, failed_model in enumerate(
             [model_id for model_id in [primary, *fallbacks] if model_id in result.failures],
             start=1,
         ):
             failure = result.failures.get(failed_model)
+            await state.telemetry.enqueue(
+                RequestLeg(
+                    route_id=route_id,
+                    profile=profile,
+                    model_id=failed_model,
+                    leg_role="fallback" if failed_model != primary else "primary",
+                    pattern=route.pattern,
+                    stream=True,
+                    ok=False,
+                    failure=failure.value if failure is not None else "upstream_failed",
+                    client_retry=client_retry,
+                    task_type=decision.task_type,
+                    complexity=decision.complexity,
+                    decision_source=decision.source,
+                    session_key=features.session_key,
+                )
+            )
             state.route_legs[route_id].append(
                 {
                     "leg_role": "fallback" if failed_model != primary else "primary",
@@ -380,17 +755,17 @@ async def chat_completions(
                 "leg_role": "fallback" if chosen != primary else "primary",
                 "profile": profile,
                 "model_id": chosen,
-                "status": "ok",
-                "ok": True,
+                "status": "protocol_error" if cut_stream else "ok",
+                "ok": not cut_stream,
                 "attempt": len(result.failures) + 1,
-                "failure": None,
+                "failure": "protocol" if cut_stream else None,
             }
         )
         await _persist_route_trace(
             state,
             route_id=route_id,
             profile=profile,
-            status="ok",
+            status="protocol_error" if cut_stream else "ok",
             primary_model=chosen,
         )
 
@@ -411,7 +786,8 @@ async def chat_completions(
                 leg_role="primary",
                 pattern=route.pattern,
                 stream=True,
-                ok=True,
+                ok=not cut_stream,
+                failure="protocol" if cut_stream else None,
                 client_retry=client_retry,
                 task_type=decision.task_type,
                 complexity=decision.complexity,
@@ -419,7 +795,11 @@ async def chat_completions(
                 session_key=features.session_key,
             )
         )
-        REQUESTS_TOTAL.labels(profile=profile, model=chosen, outcome="ok").inc()
+        REQUESTS_TOTAL.labels(
+            profile=profile,
+            model=chosen,
+            outcome="protocol_error" if cut_stream else "ok",
+        ).inc()
         if fallback_count:
             FALLBACKS_TOTAL.labels(profile=profile).inc(fallback_count)
         return StreamingResponse(
@@ -435,6 +815,34 @@ async def chat_completions(
         )
 
     if result.response is None:
+        state.route_legs[route_id].append(
+            {
+                "leg_role": "primary",
+                "profile": profile,
+                "model_id": chosen,
+                "status": "upstream_failed",
+                "ok": False,
+                "attempt": 1,
+                "failure": "no_response",
+            }
+        )
+        await state.telemetry.enqueue(
+            RequestLeg(
+                route_id=route_id,
+                profile=profile,
+                model_id=chosen,
+                leg_role="primary",
+                pattern=route.pattern,
+                stream=False,
+                ok=False,
+                failure="no_response",
+                client_retry=client_retry,
+                task_type=decision.task_type,
+                complexity=decision.complexity,
+                decision_source=decision.source,
+                session_key=features.session_key,
+            )
+        )
         await _persist_route_trace(
             state,
             route_id=route_id,
@@ -474,31 +882,28 @@ async def chat_completions(
             prompt = usage.get("prompt_tokens")
             if isinstance(prompt, int) and not isinstance(prompt, bool):
                 prompt_tokens = prompt
-    await state.telemetry.enqueue(
-        RequestLeg(
-            route_id=route_id,
-            profile=profile,
-            model_id=chosen,
-            leg_role="primary",
-            pattern=route.pattern,
-            stream=False,
-            ok=True,
-            client_retry=client_retry,
-            task_type=decision.task_type,
-            complexity=decision.complexity,
-            decision_source=decision.source,
-            session_key=features.session_key,
-            finish_reason=finish_reason,
-            completion_tokens=completion_tokens,
-            prompt_tokens=prompt_tokens,
-            http_status=result.response.status_code,
-        )
-    )
     for attempt, failed_model in enumerate(
         [model_id for model_id in [primary, *fallbacks] if model_id in result.failures],
         start=1,
     ):
         failure = result.failures.get(failed_model)
+        await state.telemetry.enqueue(
+            RequestLeg(
+                route_id=route_id,
+                profile=profile,
+                model_id=failed_model,
+                leg_role="fallback" if failed_model != primary else "primary",
+                pattern=route.pattern,
+                stream=False,
+                ok=False,
+                failure=failure.value if failure is not None else "upstream_failed",
+                client_retry=client_retry,
+                task_type=decision.task_type,
+                complexity=decision.complexity,
+                decision_source=decision.source,
+                session_key=features.session_key,
+            )
+        )
         state.route_legs[route_id].append(
             {
                 "leg_role": "fallback" if failed_model != primary else "primary",
@@ -520,6 +925,26 @@ async def chat_completions(
             "attempt": len(result.failures) + 1,
             "failure": None,
         }
+    )
+    await state.telemetry.enqueue(
+        RequestLeg(
+            route_id=route_id,
+            profile=profile,
+            model_id=chosen,
+            leg_role="primary",
+            pattern=route.pattern,
+            stream=False,
+            ok=True,
+            client_retry=client_retry,
+            task_type=decision.task_type,
+            complexity=decision.complexity,
+            decision_source=decision.source,
+            session_key=features.session_key,
+            finish_reason=finish_reason,
+            completion_tokens=completion_tokens,
+            prompt_tokens=prompt_tokens,
+            http_status=result.response.status_code,
+        )
     )
     REQUESTS_TOTAL.labels(profile=profile, model=chosen, outcome="ok").inc()
     if fallback_count:

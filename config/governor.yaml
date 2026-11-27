@@ -4,6 +4,7 @@
 server:
   host: 0.0.0.0
   port: 20140
+  max_request_body_bytes: 8388608
   # Rewrite the "model" field in responses to the profile name the client asked for
   # (e.g. "coder"). The real upstream model is always in the x-governor-model header.
   rewrite_model_field: true
@@ -102,6 +103,7 @@ decision:
   route_integration: task_scores
   task_score_weight: 0.35
   canary_percent: 0.0
+  canary_model_id: ""
   canary_minimum_samples: 100
   canary_rollback_failure_rate: 0.20
   canary_rollback_window_s: 3600

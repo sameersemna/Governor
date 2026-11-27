@@ -22,6 +22,7 @@ class ServerConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 20140
     rewrite_model_field: bool = True
+    max_request_body_bytes: int = Field(default=8 * 1024 * 1024, ge=1024)
 
 
 class UpstreamConfig(BaseModel):
@@ -92,6 +93,7 @@ class DecisionConfig(BaseModel):
     route_integration: Literal["off", "task_scores", "shadow", "canary"] = "task_scores"
     task_score_weight: float = Field(default=0.35, ge=0.0, le=1.0)
     canary_percent: float = Field(default=0.0, ge=0.0, le=1.0)
+    canary_model_id: str = ""
     canary_minimum_samples: int = Field(default=100, ge=1)
     canary_rollback_failure_rate: float = Field(default=0.20, ge=0.0, le=1.0)
     canary_rollback_window_s: int = Field(default=3600, ge=60)
@@ -137,11 +139,11 @@ class RoutingConfig(BaseModel):
 
 class EvalsConfig(BaseModel):
     schedule_cron: str = "30 3 * * *"
-    top_k_per_profile: int = 8
-    sandbox_timeout_s: int = 60
-    replay_timeout_s: int = 300
-    replay_concurrency: int = 2
-    replay_max_models: int = 8
+    top_k_per_profile: int = Field(default=8, ge=1, le=32)
+    sandbox_timeout_s: int = Field(default=60, ge=1)
+    replay_timeout_s: int = Field(default=300, ge=1)
+    replay_concurrency: int = Field(default=2, ge=1)
+    replay_max_models: int = Field(default=8, ge=1)
 
 
 class StorageConfig(BaseModel):

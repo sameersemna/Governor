@@ -10,6 +10,32 @@ from governor.main import create_app
 from tests.fakes.fake_upstream import FakeUpstream
 
 
+async def test_status_ui_enforces_optional_api_key(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(api_keys="secret", upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        unauthorized = await client.get("/governor/ui")
+        authorized = await client.get(
+            "/governor/ui",
+            headers={"Authorization": "Bearer secret"},
+        )
+
+    assert unauthorized.status_code == 401
+    assert authorized.status_code == 200
+
+
 async def test_status_ui_has_operations_dashboard_sections(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,
@@ -55,6 +81,7 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'getJson("/governor/decisions/graph")' in html
     assert 'id="replay-models"' in html
     assert 'id="replay-run"' in html
+    assert 'id="replay-cancel"' in html
     assert 'id="replay-status"' in html
     assert '"/governor/evals/replay"' in html
     assert 'id="experiment-status"' in html

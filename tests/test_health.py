@@ -40,8 +40,19 @@ def fail(
     )
 
 
-@pytest.mark.parametrize("state", list(HealthState))
-def test_success_from_any_state_returns_healthy(state: HealthState) -> None:
+@pytest.mark.parametrize(
+    "state",
+    [
+        HealthState.UNKNOWN,
+        HealthState.HEALTHY,
+        HealthState.DEGRADED,
+        HealthState.OPEN,
+        HealthState.HALF_OPEN,
+        HealthState.COOLDOWN,
+        HealthState.DEAD,
+    ],
+)
+def test_success_from_routable_state_returns_healthy(state: HealthState) -> None:
     health = ModelHealth(model_id="m", state=state, consecutive_failures=4, until=999)
 
     updated = on_success(health, now=100)
@@ -50,6 +61,14 @@ def test_success_from_any_state_returns_healthy(state: HealthState) -> None:
     assert updated.consecutive_failures == 0
     assert updated.until == 0
     assert updated.last_ok == 100
+
+
+def test_success_does_not_unban_excluded_model() -> None:
+    health = ModelHealth(model_id="m", state=HealthState.EXCLUDED)
+
+    updated = on_success(health, now=100)
+
+    assert updated.state == HealthState.EXCLUDED
 
 
 def test_quota_from_any_state_enters_cooldown_until_retry_after() -> None:

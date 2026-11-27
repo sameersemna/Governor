@@ -49,6 +49,8 @@ class ModelHealth:
 
 def on_success(h: ModelHealth, now: float) -> ModelHealth:
     """Record a successful model response and reset circuit-breaker state."""
+    if h.state == HealthState.EXCLUDED:
+        return h
     return ModelHealth(
         model_id=h.model_id,
         state=HealthState.HEALTHY,

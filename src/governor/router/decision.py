@@ -92,9 +92,10 @@ class SystemOneDecisionClient:
         redis: RedisDecisionCache | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         prefix: str = "gov",
+        secrets: Secrets | None = None,
     ) -> None:
         self.cfg = cfg
-        secrets = Secrets()
+        secrets = secrets or Secrets()
         headers = (
             {"authorization": f"Bearer {secrets.upstream_api_key}"}
             if secrets.upstream_api_key
@@ -135,10 +136,17 @@ class SystemOneDecisionClient:
             task_type = payload["task_type"]
             complexity = payload["complexity"]
             confidence = float(payload["confidence"])
-            return Decision(
+            cached = Decision(
                 task_type=task_type,
                 complexity=complexity,
                 confidence=confidence,
+                source="cache",
+            )
+            overridden = self._apply_overrides(features, cached)
+            return Decision(
+                task_type=overridden.task_type,
+                complexity=overridden.complexity,
+                confidence=overridden.confidence,
                 source="cache",
                 cache_hit=True,
             )

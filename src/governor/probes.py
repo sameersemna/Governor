@@ -35,6 +35,7 @@ from governor.errors import FailureClass, classify_status, retry_after_s
 from governor.health import HealthState, HealthStore, on_failure, on_success
 from governor.router.scoring import (
     TASK_TYPES,
+    EvalOutcome,
     compute_scores,
     materialize_scores,
 )
@@ -529,6 +530,35 @@ class GovernorScheduler:
                 eval_results = await eval_repository.list_recent(limit=10000)
             except Exception:
                 eval_results = []
+        route_outcome_repository = getattr(
+            self.state,
+            "route_outcome_repository",
+            None,
+        )
+        if route_outcome_repository is not None:
+            try:
+                route_outcomes = await route_outcome_repository.list_recent(limit=10000)
+                for row in route_outcomes:
+                    model_id = row.get("model_id")
+                    profile = row.get("profile")
+                    task_type = row.get("task_type")
+                    if (
+                        isinstance(model_id, str)
+                        and isinstance(profile, str)
+                        and isinstance(task_type, str)
+                        and row.get("basis") in {"eval", "verified_human"}
+                    ):
+                        eval_results.append(
+                            EvalOutcome(
+                                model_id=model_id,
+                                profile=profile,
+                                task_type=task_type,
+                                score=float(row["outcome"]),
+                                at=float(row["at"]),
+                            )
+                        )
+            except Exception:
+                pass
         for profile_name, profile_cfg in self.cfg.profiles.items():
             for task_type in TASK_TYPES:
                 scores = compute_scores(
@@ -578,12 +608,85 @@ class GovernorScheduler:
             )
 
     async def _nightly_evals(self) -> None:
-        from governor.evals.runner import calculate_suite_hash, load_tasks
+        import asyncio
 
-        tasks = load_tasks()
-        log.info(
-            "eval.nightly.ready",
-            suite_hash=calculate_suite_hash(tasks),
-            task_count=len(tasks),
-            top_k_per_profile=self.cfg.evals.top_k_per_profile,
+        from governor.catalog import candidates_for, prior_for
+        from governor.evals.runner import (
+            ReplayRunner,
+            calculate_suite_hash,
+            load_tasks,
+            representative_tasks,
         )
+
+        eval_repository = getattr(self.state, "eval_repository", None)
+        for profile_name, profile_cfg in self.cfg.profiles.items():
+            tasks = representative_tasks(load_tasks(profile=profile_name), limit_per_task_type=1)
+            if not tasks:
+                continue
+            candidates = candidates_for(self.state.catalog, profile_cfg)
+            candidates.sort(
+                key=lambda model: (
+                    prior_for(model.id, dict(self.cfg.priors.get(profile_name, {"*": 0.5}))),
+                    model.context,
+                    model.id,
+                ),
+                reverse=True,
+            )
+            models = [
+                model.id
+                for model in candidates[: self.cfg.evals.top_k_per_profile]
+                if model.cls == "chat"
+            ]
+            if not models:
+                continue
+            runner = ReplayRunner(
+                self.cfg.upstream.base_url,
+                api_key=self.state.secrets.upstream_api_key,
+                transport=getattr(self.state, "upstream_transport", None),
+            )
+            try:
+                results = await asyncio.wait_for(
+                    runner.replay(
+                        tasks=tasks,
+                        models=models,
+                        timeout_s=float(self.cfg.evals.sandbox_timeout_s),
+                        concurrency=min(
+                            self.cfg.evals.replay_concurrency,
+                            len(models),
+                        ),
+                    ),
+                    timeout=float(self.cfg.evals.replay_timeout_s),
+                )
+                if eval_repository is not None:
+                    task_by_id = {task.id: task for task in tasks}
+                    await eval_repository.write_results(
+                        suite_hash=calculate_suite_hash(tasks),
+                        results=[
+                            (
+                                result.model_id,
+                                result.task_id,
+                                profile_name,
+                                task_by_id[result.task_id].task_type,
+                                result.passed,
+                                result.score,
+                                result.detail,
+                            )
+                            for result in results
+                            if result.task_id in task_by_id
+                        ],
+                    )
+                log.info(
+                    "eval.nightly.completed",
+                    profile=profile_name,
+                    suite_hash=calculate_suite_hash(tasks),
+                    task_count=len(tasks),
+                    model_count=len(models),
+                )
+            except Exception as exc:
+                log.warning(
+                    "eval.nightly.degraded",
+                    profile=profile_name,
+                    error_type=type(exc).__name__,
+                )
+            finally:
+                await runner.aclose()

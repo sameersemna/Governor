@@ -62,6 +62,7 @@ class AppState:
         self.cfg = cfg
         self.upstream = upstream
         self.secrets = secrets
+        self.upstream_transport = upstream_transport
         self.catalog: list[UpstreamModel] = []
         self.catalog_loaded_at: float = 0.0
         self.excluded_models: set[str] = set()
@@ -76,6 +77,7 @@ class AppState:
         self.experiment_state: dict[str, Any] = {
             "mode": cfg.decision.route_integration,
             "canary_percent": cfg.decision.canary_percent,
+            "canary_model_id": cfg.decision.canary_model_id,
             "minimum_samples": cfg.decision.canary_minimum_samples,
             "rollback_active": False,
             "rollback_failure_rate": cfg.decision.canary_rollback_failure_rate,
@@ -106,6 +108,7 @@ class AppState:
             redis=RedisDecisionAdapter(redis),
             prefix=secrets.redis_prefix,
             transport=upstream_transport,
+            secrets=secrets,
         )
         self.latest_scores: dict[tuple[str, str], list[ScoreBreakdown]] = {}
         self.snapshot_repository = (
@@ -208,6 +211,31 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await state.refresh_catalog()
+        outcome_repository = getattr(state, "route_outcome_repository", None)
+        if outcome_repository is not None:
+            try:
+                durable_outcomes = await outcome_repository.list_recent(limit=10000)
+                for row in durable_outcomes:
+                    route_id = str(row["route_id"])
+                    confidence = float(row["confidence"])
+                    outcome = float(row["outcome"])
+                    at = float(row["at"])
+                    state.calibration_pairs_by_route[route_id] = (confidence, outcome)
+                    state.calibration_pairs.append((confidence, outcome))
+                    state.route_outcome_samples.append((outcome, at))
+                    state.route_outcomes[route_id] = {
+                        "outcome": outcome,
+                        "basis": row["basis"],
+                        "model_id": row.get("model_id"),
+                        "profile": row.get("profile"),
+                        "task_type": row.get("task_type"),
+                        "at": at,
+                    }
+            except Exception as exc:
+                structlog.get_logger("governor.db").warning(
+                    "outcome_startup_load.degraded",
+                    error_type=type(exc).__name__,
+                )
         await state.telemetry.start()
         await state.route_trace_writer.start()
         scheduler = GovernorScheduler(state, cfg)

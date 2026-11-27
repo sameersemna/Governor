@@ -55,6 +55,7 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | POST | `/governor/evals/replay` | Queue a bounded representative replay |
 | GET | `/governor/evals/replay` | List replay run status/results |
 | POST | `/governor/evals/replay/{run_id}/run` | Execute a queued replay |
+| POST | `/governor/evals/replay/{run_id}/cancel` | Cancel a running replay |
 | GET | `/governor/experiments` | Shadow/canary/rollback runtime state |
 | POST | `/governor/experiments/canary` | Configure bounded canary holdout |
 | POST | `/governor/experiments/shadow` | Enable observation-only shadow mode |
