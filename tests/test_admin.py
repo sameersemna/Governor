@@ -75,3 +75,45 @@ async def test_admin_model_detail_ban_and_unban(
     assert banned.json()["excluded"] is True
     assert unbanned.status_code == 200
     assert unbanned.json()["excluded"] is False
+
+
+async def test_admin_requires_api_key_when_configured(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(api_keys="secret"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.get("/governor/upstream")
+
+    assert response.status_code == 401
+
+
+async def test_admin_probe_unknown_model_returns_404(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post("/governor/probe/not/a/model")
+
+    assert response.status_code == 404

@@ -163,3 +163,56 @@ async def test_chat_completion_streaming_forwards_sse(
     if response.status_code == 200:
         assert b"hello" in body or b"[DONE]" in body
         assert response.headers["x-governor-model"]
+
+
+async def test_chat_completion_unknown_profile_is_404(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={"model": "unknown", "messages": []},
+        )
+
+    assert response.status_code == 404
+
+
+async def test_chat_completion_upstream_503_shape(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    fake_upstream.script("ps/laguna-s-2.1", Behaviour.status(503))
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Hello"}],
+                "stream": False,
+            },
+        )
+
+    assert response.status_code in {200, 503}

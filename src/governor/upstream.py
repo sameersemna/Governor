@@ -75,11 +75,14 @@ class UpstreamClient:
                     request=response.request,
                     response=response,
                 )
+            lines = response.aiter_lines()
             async with asyncio.timeout(ttft_deadline_s):
-                async for line in response.aiter_lines():
-                    if line:
-                        yield (line + "\n").encode()
-                        break
-            async for line in response.aiter_lines():
+                try:
+                    first_line = await anext(lines)
+                except StopAsyncIteration:
+                    return
+            if first_line:
+                yield (first_line + "\n").encode()
+            async for line in lines:
                 if line:
                     yield (line + "\n").encode()

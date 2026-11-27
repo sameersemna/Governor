@@ -1,4 +1,4 @@
-.PHONY: install fmt lint type test check run snapshot probe-decision up down db-init
+.PHONY: install fmt lint type test check coverage run snapshot probe-decision up down db-init
 
 install:
 	uv sync
@@ -19,6 +19,11 @@ test:
 
 # The gate every change must pass (Copilot: run this before saying a task is done)
 check: lint type test
+
+coverage:
+	uv run --with coverage python -m coverage erase
+	uv run --with coverage python -m coverage run -m pytest -q
+	uv run --with coverage python -m coverage report -m
 
 run:
 	uv run governor

@@ -144,3 +144,56 @@ async def test_pool_liveness_uses_short_probe_timeout(
         await client.aclose()
 
     assert health.last_failure is not None
+
+
+async def test_liveness_probe_429_uses_retry_after(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    model_id = "ps/laguna-s-2.1"
+    fake_upstream.script(model_id, Behaviour.status(429, retry_after=60))
+    store = HealthStore(prefix="gov")
+    client = UpstreamClient(
+        cfg,
+        transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    try:
+        health = await run_liveness_probe(
+            client,
+            store,
+            model_id,
+            cfg.health,
+            now=100,
+            request_timeout_s=1,
+        )
+    finally:
+        await client.aclose()
+
+    assert health.state.value == "cooldown"
+    assert health.until == 160
+
+
+async def test_liveness_probe_garbage_is_protocol_failure(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    model_id = "ps/laguna-s-2.1"
+    fake_upstream.script(model_id, Behaviour.garbage())
+    store = HealthStore(prefix="gov")
+    client = UpstreamClient(
+        cfg,
+        transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    try:
+        health = await run_liveness_probe(
+            client,
+            store,
+            model_id,
+            cfg.health,
+            now=100,
+            request_timeout_s=1,
+        )
+    finally:
+        await client.aclose()
+
+    assert health.last_failure is not None

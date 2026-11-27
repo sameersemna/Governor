@@ -66,3 +66,11 @@ strict = true
 mypy_path = "src"
 packages = ["governor"]
 plugins = ["pydantic.mypy"]
+
+[tool.coverage.run]
+branch = true
+source = ["src/governor"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true

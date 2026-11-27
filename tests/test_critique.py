@@ -73,3 +73,23 @@ async def test_critique_without_concrete_defects_accepts_draft(
     assert result.accepted is True
     assert result.answer == "final clean answer"
     assert len(fake_upstream.calls) == 2
+
+
+async def test_critique_upstream_failures_are_rejected(
+    fake_upstream: FakeUpstream,
+) -> None:
+    drafter = "cl/anthropic/claude-opus-5.5"
+    critic = "gemini/gemini-4-argon"
+    fake_upstream.script(drafter, Behaviour.status(503))
+    fake_upstream.script(critic, Behaviour.status(503))
+
+    result = await critique(
+        fake_upstream.app,
+        drafter=drafter,
+        critic=critic,
+        body={"messages": [{"role": "user", "content": "Review"}]},
+        now=100,
+        ttft_deadline_s=0.5,
+    )
+
+    assert result.accepted is False

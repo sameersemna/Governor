@@ -114,3 +114,24 @@ async def test_cascade_stream_replays_final_answer_as_sse(
     assert result.accepted is True
     assert result.sse_text
     assert "final answer" in result.sse_text
+
+
+async def test_cascade_all_upstream_failures_are_rejected(
+    fake_upstream: FakeUpstream,
+) -> None:
+    drafter = "ps/laguna-s-2.1"
+    top = "cl/anthropic/claude-opus-5.5"
+    fake_upstream.script(drafter, Behaviour.status(503))
+    fake_upstream.script(top, Behaviour.status(503))
+
+    result = await cascade(
+        fake_upstream.app,
+        drafter=drafter,
+        escalator=top,
+        body={"messages": [{"role": "user", "content": "Solve"}]},
+        draft_gate=lambda answer: True,
+        now=100,
+        ttft_deadline_s=0.5,
+    )
+
+    assert result.accepted is False
