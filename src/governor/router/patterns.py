@@ -204,6 +204,126 @@ def _chat_endpoint(app_or_upstream: Any) -> str:
     return "/v1/chat/completions"
 
 
+@dataclass(frozen=True)
+class CritiqueResult:
+    accepted: bool
+    answer: str
+    sse_text: str = ""
+    drafter: str = ""
+    critic: str = ""
+    error: str = ""
+
+
+def _message_text(payload: Any) -> str:
+    try:
+        return str(payload["choices"][0]["message"]["content"] or "")
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return ""
+
+
+async def critique(
+    app_or_upstream: Any,
+    *,
+    drafter: str,
+    critic: str,
+    body: dict[str, Any],
+    now: float,
+    ttft_deadline_s: float,
+    drafter_family: str | None = None,
+    critic_family: str | None = None,
+) -> CritiqueResult:
+    """Draft, have a different-family critic find concrete defects, and revise once."""
+    drafter_family = drafter_family or drafter.split("/", 1)[0]
+    critic_family = critic_family or critic.split("/", 1)[0]
+    if drafter_family.lower() == critic_family.lower():
+        return CritiqueResult(
+            accepted=False,
+            answer="",
+            drafter=drafter,
+            critic=critic,
+            error="critic_must_use_different_family",
+        )
+
+    transport = httpx.ASGITransport(app=app_or_upstream)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://governor-upstream",
+    ) as client:
+        draft_body = dict(body)
+        draft_body["model"] = drafter
+        draft_body["stream"] = False
+        draft_response = await asyncio.wait_for(
+            client.post(
+                "/v1/chat/completions",
+                json=draft_body,
+                timeout=ttft_deadline_s,
+            ),
+            timeout=ttft_deadline_s,
+        )
+        draft = ""
+        if draft_response.status_code < 400:
+            draft = _message_text(draft_response.json())
+
+        critic_body = dict(body)
+        critic_body["model"] = critic
+        critic_body["stream"] = False
+        critic_body["tools"] = None
+        critic_body["messages"] = [
+            {
+                "role": "system",
+                "content": (
+                    "Review the draft and return concrete defects only. "
+                    "If no concrete defects exist, answer exactly: No concrete defects."
+                ),
+            },
+            {"role": "user", "content": draft},
+        ]
+        critic_response = await asyncio.wait_for(
+            client.post(
+                "/v1/chat/completions",
+                json=critic_body,
+                timeout=ttft_deadline_s,
+            ),
+            timeout=ttft_deadline_s,
+        )
+        critique_text = ""
+        if critic_response.status_code < 400:
+            critique_text = _message_text(critic_response.json())
+
+        if "no concrete defects" in critique_text.lower():
+            answer = draft
+        else:
+            revise_body = dict(body)
+            revise_body["model"] = drafter
+            revise_body["stream"] = False
+            revise_body["messages"] = [
+                {"role": "system", "content": "Revise the draft once using concrete defects."},
+                {"role": "user", "content": draft},
+                {"role": "assistant", "content": draft},
+                {"role": "user", "content": critique_text},
+            ]
+            revise_response = await asyncio.wait_for(
+                client.post(
+                    "/v1/chat/completions",
+                    json=revise_body,
+                    timeout=ttft_deadline_s,
+                ),
+                timeout=ttft_deadline_s,
+            )
+            answer = ""
+            if revise_response.status_code < 400:
+                answer = _message_text(revise_response.json())
+
+    sse_text = _sse_answer(answer) if body.get("stream") is True else ""
+    return CritiqueResult(
+        accepted=bool(answer),
+        answer=answer,
+        sse_text=sse_text,
+        drafter=drafter,
+        critic=critic,
+    )
+
+
 async def single(
     app_or_upstream: Any,
     primary: str,

@@ -74,7 +74,7 @@ when individual upstream models are down.
   (subprocess, `python -I`, temp dir, timeout, no network), contains/regex/tool_call
   graders; CLI `governor-eval`; nightly job on top-K; writes eval_runs/eval_results.
 - [x] **P3-T2 Cascade pattern** for `coder-high` per ROUTING.md §7.
-- [ ] **P3-T3 Critique pattern** for review tasks on `coder-high`.
+- [x] **P3-T3 Critique pattern** for review tasks on `coder-high`.
 - [ ] **P3-T4 Status page** — `/governor/ui`: single HTML page (no build step) showing
   ranking per profile, health states, recent failures, upstream status.
 - [ ] **P3-T5 Grow eval suite** to ≥ 8 coder, ≥ 4 coder-high, ≥ 4 vision tasks.
