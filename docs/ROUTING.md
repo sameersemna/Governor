@@ -94,8 +94,13 @@ The returned `Decision` is no longer advisory-only. It is passed into route sele
 - `route_integration: off` disables System One calls and uses deterministic heuristics.
 - `enabled: false` also bypasses the System One chain and uses heuristics.
 
-No automatic canary promotion or rollback gate is active. Promotion requires explicit
-policy thresholds plus real labeled outcome evidence; neither is currently configured.
+Shadow mode is observation-only. Canary mode uses a deterministic session bucket and is
+enabled only after the configured minimum number of labeled outcomes; labeled HTTP success
+is excluded. Failure-rate rollback uses `canary_rollback_failure_rate` and
+`canary_rollback_window_s` over explicit eval or verified-human outcomes.
+Representative replay is manual and off-request-path. It uses a bounded model/task set,
+returns queued/running/completed/timeout/failed status, and persists grader results to
+`eval_runs/eval_results` for downstream calibration.
 
 Measured task rankings are recomputed every `scoring.recompute_interval_s` from recent
 Postgres request logs, probe results, and eval results. Request/probe/eval reads fail

@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from governor.evals.runner import (
     EvalTask,
+    ReplayRunner,
     calculate_suite_hash,
     grade_contains,
     grade_regex,
     grade_tool_call,
     load_tasks,
+    representative_tasks,
     run_pytest_grader,
 )
+from tests.fakes.fake_upstream import Behaviour, FakeUpstream
 
 
 def test_load_tasks_loads_real_suite() -> None:
@@ -103,6 +107,45 @@ def test_pytest_grader_runs_solution_in_temp_sandbox() -> None:
     )
 
     assert result.passed is True
+
+
+def test_representative_tasks_cover_task_types_without_duplicate_task_type() -> None:
+    tasks = load_tasks()
+    representative = representative_tasks(tasks, limit_per_task_type=1)
+    task_types = [task.task_type for task in representative]
+    assert len(task_types) == len(set(task_types))
+    assert set(task_types).issubset({task.task_type for task in tasks})
+
+
+async def test_replay_runner_grades_fake_upstream_answer() -> None:
+    fake = FakeUpstream()
+    fake.script("free/replay-model", Behaviour.ok("The answer is 42"))
+    task = EvalTask(
+        id="replay-test",
+        profile="coder",
+        task_type="chat",
+        prompt="Give the answer",
+        image=None,
+        tools=[],
+        grader={"kind": "contains", "must_contain": ["42"]},
+    )
+    runner = ReplayRunner(
+        "http://governor/v1",
+        transport=httpx.ASGITransport(app=fake.app),
+    )
+    try:
+        results = await runner.replay(
+            tasks=[task],
+            models=["free/replay-model"],
+            timeout_s=2,
+            concurrency=1,
+        )
+    finally:
+        await runner.aclose()
+
+    assert results[0].passed is True
+    assert results[0].score == 1.0
+    assert fake.calls_for("free/replay-model")
 
 
 def test_eval_suite_meets_phase_three_profile_minimums() -> None:

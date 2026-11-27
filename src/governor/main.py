@@ -26,6 +26,7 @@ from governor.db.repositories import (
     EvalRepository,
     ProbeRepository,
     RequestLogRepository,
+    RouteOutcomeRepository,
     RouteTraceRepository,
     ScoreSnapshotRepository,
 )
@@ -67,6 +68,19 @@ class AppState:
         self.route_legs: dict[str, list[dict[str, Any]]] = {}
         self.route_decisions: dict[str, dict[str, Any]] = {}
         self.calibration_pairs: list[tuple[float, float]] = []
+        self.calibration_pairs_by_route: dict[str, tuple[float, float]] = {}
+        self.route_outcomes: dict[str, dict[str, Any]] = {}
+        self.route_outcome_samples: list[tuple[float, float]] = []
+        self.replay_runs: dict[str, dict[str, Any]] = {}
+        self.replay_tasks: dict[str, asyncio.Task[None]] = {}
+        self.experiment_state: dict[str, Any] = {
+            "mode": cfg.decision.route_integration,
+            "canary_percent": cfg.decision.canary_percent,
+            "minimum_samples": cfg.decision.canary_minimum_samples,
+            "rollback_active": False,
+            "rollback_failure_rate": cfg.decision.canary_rollback_failure_rate,
+            "rollback_window_s": cfg.decision.canary_rollback_window_s,
+        }
         self.database_engine = (
             create_database_engine(secrets.database_url) if secrets.database_url else None
         )
@@ -104,6 +118,11 @@ class AppState:
         )
         self.route_trace_repository = (
             RouteTraceRepository(self.database_engine) if self.database_engine is not None else None
+        )
+        self.route_outcome_repository = (
+            RouteOutcomeRepository(self.database_engine)
+            if self.database_engine is not None
+            else None
         )
         self.probe_repository = (
             ProbeRepository(self.database_engine) if self.database_engine is not None else None

@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import time
 import uuid
+from contextlib import suppress
 from typing import Any
 
 from fastapi import APIRouter, Header, Request
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from governor.catalog import UpstreamModel
 from governor.router.decision import heuristic_decide
+from governor.router.experiments import canary_is_enabled
 from governor.router.features import extract
 from governor.router.patterns import single
 from governor.router.select import select_route
@@ -124,7 +126,38 @@ async def chat_completions(
         for score in state.latest_scores.get((profile, decision.task_type), [])
     }
     routing_task_scores = task_scores or None
-    if cfg.decision.route_integration != "task_scores":
+    experiment_mode = cfg.decision.route_integration
+    runtime_experiment = getattr(state, "experiment_state", {})
+    if isinstance(runtime_experiment, dict):
+        experiment_mode = str(runtime_experiment.get("mode") or experiment_mode)
+    canary_enabled = False
+    if experiment_mode == "canary":
+        labeled_sample_count = len(state.calibration_pairs)
+        outcome_repository = getattr(state, "route_outcome_repository", None)
+        if outcome_repository is not None:
+            with suppress(Exception):
+                durable_outcomes = await outcome_repository.list_recent(limit=10000)
+                labeled_sample_count = max(labeled_sample_count, len(durable_outcomes))
+        canary_enabled = canary_is_enabled(
+            session_key=features.session_key,
+            percent=float(
+                runtime_experiment.get(
+                    "canary_percent",
+                    cfg.decision.canary_percent,
+                )
+            ),
+            labeled_sample_count=labeled_sample_count,
+            minimum_samples=int(
+                runtime_experiment.get(
+                    "minimum_samples",
+                    cfg.decision.canary_minimum_samples,
+                )
+            ),
+            rollback_active=bool(runtime_experiment.get("rollback_active", False)),
+        )
+    if experiment_mode not in {"task_scores", "canary"} or (
+        experiment_mode == "canary" and not canary_enabled
+    ):
         routing_task_scores = None
     route = select_route(
         catalog,
@@ -145,8 +178,8 @@ async def chat_completions(
     state.route_legs[route_id] = []
     state.route_decisions[route_id] = {
         "created_at": time.time(),
-        "mode": cfg.decision.route_integration,
-        "route_integration": cfg.decision.route_integration,
+        "mode": experiment_mode,
+        "route_integration": experiment_mode,
         "task_type": decision.task_type,
         "complexity": decision.complexity,
         "confidence": decision.confidence,
@@ -160,7 +193,11 @@ async def chat_completions(
         "timeout": decision.timeout,
         "score_source": (
             "shadow"
-            if cfg.decision.route_integration == "shadow"
+            if experiment_mode == "shadow"
+            else "canary"
+            if experiment_mode == "canary" and canary_enabled
+            else "canary_holdout"
+            if experiment_mode == "canary"
             else "disabled"
             if cfg.decision.route_integration == "off"
             else route.score_source

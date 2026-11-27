@@ -101,6 +101,10 @@ decision:
   enabled: true
   route_integration: task_scores
   task_score_weight: 0.35
+  canary_percent: 0.0
+  canary_minimum_samples: 100
+  canary_rollback_failure_rate: 0.20
+  canary_rollback_window_s: 3600
   timeout_ms: 1200
   cache_ttl_s: 600
   hard_prompt_tokens: 30000
@@ -156,6 +160,9 @@ evals:
   schedule_cron: "30 3 * * *"     # nightly, Europe/Berlin
   top_k_per_profile: 8
   sandbox_timeout_s: 60
+  replay_timeout_s: 300
+  replay_concurrency: 2
+  replay_max_models: 8
 
 storage:
   # DSNs come from env: GOVERNOR_DATABASE_URL, GOVERNOR_REDIS_URL

@@ -49,7 +49,16 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | GET | `/governor/routes/{route_id}` | All legs of a request (memory or durable forensics) |
 | GET | `/governor/requests` | Flattened request history from memory/durable route traces |
 | GET | `/governor/decisions` | System One/heuristic aggregates and recent memory/durable traces |
+| GET | `/governor/decisions/graph` | Real request/cache/classifier/route/upstream/outcome graph |
 | GET | `/governor/calibration` | Explicit labeled confidence/outcome calibration; no live HTTP-success labels |
+| POST | `/governor/routes/{route_id}/outcome` | Record `eval` or `verified_human` downstream outcome |
+| POST | `/governor/evals/replay` | Queue a bounded representative replay |
+| GET | `/governor/evals/replay` | List replay run status/results |
+| POST | `/governor/evals/replay/{run_id}/run` | Execute a queued replay |
+| GET | `/governor/experiments` | Shadow/canary/rollback runtime state |
+| POST | `/governor/experiments/canary` | Configure bounded canary holdout |
+| POST | `/governor/experiments/shadow` | Enable observation-only shadow mode |
+| POST | `/governor/experiments/rollback` | Roll back routing experiments to task scores |
 | GET | `/governor/upstream` | Upstream status, catalog size/time, class counts |
 | GET | `/governor/ui` | Live operations dashboard: overview, model inventory/detail, routes, requests, Prometheus metrics, Chat testing, and settings |
 | GET | `/metrics` | Prometheus |

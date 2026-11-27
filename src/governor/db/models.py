@@ -115,6 +115,16 @@ class RouteTrace(Base):
     at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
 
 
+class RouteOutcome(Base):
+    __tablename__ = "route_outcomes"
+
+    route_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    outcome: Mapped[float] = mapped_column(Float, nullable=False)
+    basis: Mapped[str] = mapped_column(Text, nullable=False)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
 class EvalRun(Base):
     __tablename__ = "eval_runs"
 

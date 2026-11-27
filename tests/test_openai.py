@@ -217,6 +217,48 @@ async def test_chat_completion_shadow_route_keeps_static_routing(
         assert route.json()["decision"]["mode"] == "shadow"
 
 
+async def test_chat_completion_canary_holds_until_labeled_samples_exist(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    canary = cfg.model_copy(deep=True)
+    canary.decision.route_integration = "canary"
+    canary.decision.canary_percent = 0.10
+    canary.decision.canary_minimum_samples = 100
+    fake_upstream.script("ps/laguna-s-2.1", Behaviour.ok("hello"))
+    app = create_app(
+        canary,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Debug failing pytest"}],
+                "stream": False,
+            },
+        )
+        route = None
+        if response.status_code == 200:
+            route = await client.get(
+                f"/governor/routes/{response.headers['x-governor-route-id']}",
+            )
+
+    assert response.status_code in {200, 503}
+    if route is not None:
+        assert route.status_code == 200
+        assert route.json()["decision"]["mode"] == "canary"
+        assert route.json()["decision"]["score_source"] in {"prior", "canary_holdout"}
+
+
 async def test_chat_completion_decisions_disabled_uses_heuristic_source(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,

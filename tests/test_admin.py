@@ -34,6 +34,74 @@ async def test_admin_calibration_reports_no_unlabeled_evidence(
     assert response.json()["basis"] == "labeled_eval_or_verified_human_outcome"
 
 
+async def test_admin_experiment_controls_report_safe_canary_defaults(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        status = await client.get("/governor/experiments")
+        invalid = await client.post(
+            "/governor/experiments/canary",
+            json={"percent": 1.5, "minimum_samples": 100},
+        )
+
+    assert status.status_code == 200
+    assert status.json()["mode"] == "task_scores"
+    assert status.json()["canary_percent"] == 0.0
+    assert status.json()["rollback_active"] is False
+    assert invalid.status_code == 422
+
+
+async def test_admin_replay_is_bounded_and_returns_status(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        too_many = await client.post(
+            "/governor/evals/replay",
+            json={
+                "profile": "coder",
+                "models": [f"model-{index}" for index in range(cfg.evals.top_k_per_profile + 1)],
+            },
+        )
+        queued = await client.post(
+            "/governor/evals/replay",
+            json={"profile": "coder", "models": ["free/replay-model"]},
+        )
+        status = await client.get("/governor/evals/replay")
+
+    assert too_many.status_code == 400
+    assert queued.status_code == 200
+    assert queued.json()["status"] == "queued"
+    assert queued.json()["models"] == ["free/replay-model"]
+    assert status.status_code == 200
+    assert status.json()["count"] == 1
+
+
 async def test_admin_ranked_models_upstream_routes_and_metrics(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,
@@ -267,6 +335,104 @@ async def test_admin_requests_endpoint_uses_route_history(
     assert requests.json()["requests"][0]["profile"] == "coder"
     assert requests.json()["requests"][0]["model_id"] == "free/request-model"
     assert requests.json()["requests"][0]["status"] == "ok"
+
+
+async def test_admin_downstream_outcome_rejects_http_success_and_links_calibration(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        app.state.gov.route_decisions["outcome-route"] = {
+            "task_type": "debug",
+            "complexity": "normal",
+            "confidence": 0.8,
+            "source": "heuristic",
+            "cache_hit": False,
+            "duration_ms": 12,
+        }
+        response = await client.post(
+            "/governor/routes/outcome-route/outcome",
+            json={"outcome": 1.0, "basis": "http_success"},
+        )
+        valid = await client.post(
+            "/governor/routes/outcome-route/outcome",
+            json={"outcome": 1.0, "basis": "eval"},
+        )
+        calibration = await client.get("/governor/calibration")
+
+    assert response.status_code == 400
+    assert valid.status_code == 200
+    assert calibration.status_code == 200
+    assert calibration.json()["sample_count"] == 1
+    assert calibration.json()["mean_confidence"] == 0.8
+    assert calibration.json()["mean_outcome"] == 1.0
+
+
+async def test_admin_decision_graph_uses_real_route_state(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        app.state.gov.route_decisions["graph-route"] = {
+            "task_type": "debug",
+            "complexity": "hard",
+            "confidence": 0.9,
+            "source": "oc/jev-1.13-free",
+            "cache_hit": False,
+            "duration_ms": 42,
+            "attempted_models": ["oc/jev-1.13-free"],
+            "attempt_outcomes": [{"model": "oc/jev-1.13-free", "outcome": "success"}],
+            "timeout": False,
+            "score_source": "measured-task",
+        }
+        app.state.gov.route_legs["graph-route"] = [
+            {
+                "leg_role": "primary",
+                "profile": "coder",
+                "model_id": "ps/laguna-s-2.1",
+                "status": "ok",
+                "ok": True,
+                "attempt": 1,
+            }
+        ]
+        response = await client.get("/governor/decisions/graph")
+
+    assert response.status_code == 200
+    graph = response.json()
+    assert graph["route_count"] == 1
+    assert {node["kind"] for node in graph["nodes"]} >= {
+        "request",
+        "cache",
+        "classifier",
+        "route",
+        "upstream",
+        "outcome",
+    }
+    assert graph["edges"]
 
 
 async def test_admin_model_detail_ban_and_unban(

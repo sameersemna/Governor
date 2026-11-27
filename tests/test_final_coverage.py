@@ -7,7 +7,14 @@ from datetime import UTC, datetime
 import httpx
 
 from governor.config import GovernorConfig
-from governor.db.models import EvalResult, EvalRun, Model, RouteTrace, ScoreSnapshot
+from governor.db.models import (
+    EvalResult,
+    EvalRun,
+    Model,
+    RouteOutcome,
+    RouteTrace,
+    ScoreSnapshot,
+)
 from governor.db.repositories import EvalRepository, RequestLogRepository, ScoreSnapshotRepository
 from governor.health import HealthStore
 from governor.probes import run_liveness_probe
@@ -21,6 +28,7 @@ def test_db_models_have_expected_columns() -> None:
     assert ScoreSnapshot.__tablename__ == "score_snapshots"
     assert Model.__tablename__ == "models"
     assert RouteTrace.__tablename__ == "route_traces"
+    assert RouteOutcome.__tablename__ == "route_outcomes"
 
 
 async def test_request_log_repository_handles_offline_engine() -> None:

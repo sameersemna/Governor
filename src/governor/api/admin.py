@@ -3,24 +3,43 @@
 
 from __future__ import annotations
 
+import time
 from collections import Counter
+from contextlib import suppress
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from governor.catalog import candidates_for, prior_for
 from governor.health import HealthState, ModelHealth
 from governor.probes import run_liveness_probe
 from governor.router.calibration import calibration_summary
+from governor.router.experiments import OutcomeSample, rollback_recommended
 
 router = APIRouter()
 
 
 class BanRequest(BaseModel):
     reason: str = ""
+
+
+class DownstreamOutcomeRequest(BaseModel):
+    outcome: float
+    basis: str
+
+
+class ReplayRequest(BaseModel):
+    profile: str = "coder"
+    models: list[str] = []
+    limit_per_task_type: int = 1
+
+
+class CanaryRequest(BaseModel):
+    percent: float = Field(ge=0.0, le=1.0)
+    minimum_samples: int = Field(default=100, ge=1)
 
 
 def _authorized(request: Request) -> bool:
@@ -208,6 +227,87 @@ async def route_detail(request: Request, route_id: str) -> dict[str, Any]:
     }
 
 
+@router.post("/governor/routes/{route_id}/outcome")
+async def record_downstream_outcome(
+    request: Request,
+    route_id: str,
+    body: DownstreamOutcomeRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    if body.basis not in {"eval", "verified_human"}:
+        raise HTTPException(
+            status_code=400,
+            detail="basis must be eval or verified_human; HTTP success is not an answer label",
+        )
+    if body.outcome < 0.0 or body.outcome > 1.0:
+        raise HTTPException(status_code=400, detail="outcome must be in [0, 1]")
+
+    state = request.app.state.gov
+    decision = state.route_decisions.get(route_id)
+    if decision is None:
+        trace_repository = getattr(state, "route_trace_repository", None)
+        if trace_repository is not None:
+            durable = await trace_repository.get(route_id)
+            if durable is not None and isinstance(durable.get("decision"), dict):
+                decision = dict(durable["decision"])
+    if decision is None:
+        raise HTTPException(status_code=404, detail="Unknown route")
+
+    confidence = decision.get("confidence")
+    if not isinstance(confidence, (int, float)):
+        confidence = 0.0
+    pair = (float(confidence), float(body.outcome))
+    state.calibration_pairs.append(pair)
+    state.calibration_pairs_by_route[route_id] = pair
+    state.route_outcomes[route_id] = {
+        "outcome": float(body.outcome),
+        "basis": body.basis,
+    }
+    state.route_outcome_samples.append((float(body.outcome), time.time()))
+    if state.experiment_state.get("mode") == "canary":
+        minimum_samples = int(state.experiment_state.get("minimum_samples") or 100)
+        threshold = float(state.experiment_state.get("rollback_failure_rate") or 0.20)
+        samples = [
+            OutcomeSample(outcome=outcome, at=at) for outcome, at in state.route_outcome_samples
+        ]
+        outcome_repository = getattr(state, "route_outcome_repository", None)
+        if outcome_repository is not None:
+            with suppress(Exception):
+                for row in await outcome_repository.list_recent(limit=10000):
+                    at = row.get("at")
+                    if isinstance(at, (int, float)):
+                        samples.append(
+                            OutcomeSample(
+                                outcome=float(row["outcome"]),
+                                at=float(at),
+                            )
+                        )
+        if rollback_recommended(
+            samples,
+            now=time.time(),
+            window_s=int(state.experiment_state.get("rollback_window_s") or 3600),
+            minimum_samples=minimum_samples,
+            failure_rate_threshold=threshold,
+        ):
+            state.experiment_state["rollback_active"] = True
+            state.experiment_state["mode"] = "task_scores"
+            state.experiment_state["canary_percent"] = 0.0
+    outcome_repository = getattr(state, "route_outcome_repository", None)
+    if outcome_repository is not None:
+        await outcome_repository.insert(
+            route_id=route_id,
+            confidence=float(confidence),
+            outcome=float(body.outcome),
+            basis=body.basis,
+        )
+    return {
+        "route_id": route_id,
+        "outcome": float(body.outcome),
+        "basis": body.basis,
+        "confidence": float(confidence),
+    }
+
+
 @router.get("/governor/routes")
 async def route_list(request: Request) -> list[dict[str, Any]]:
     _guard(request)
@@ -326,11 +426,306 @@ async def decision_summary(request: Request) -> dict[str, Any]:
     }
 
 
+@router.get("/governor/decisions/graph")
+async def decision_graph(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    nodes: list[dict[str, Any]] = []
+    edges: list[dict[str, Any]] = []
+    route_count = 0
+
+    repository = getattr(state, "route_trace_repository", None)
+    if repository is not None:
+        durable_routes = await repository.list_recent(limit=50)
+        for route in durable_routes:
+            route_id = str(route["route_id"])
+            decision = route.get("decision")
+            legs = route.get("legs")
+            if isinstance(decision, dict):
+                state.route_decisions.setdefault(route_id, decision)
+            if isinstance(legs, list):
+                state.route_legs.setdefault(route_id, legs)
+
+    for route_id, decision in reversed(list(state.route_decisions.items())):
+        if not decision:
+            continue
+        route_count += 1
+        legs = state.route_legs.get(route_id, [])
+        request_node = f"request:{route_id}"
+        cache_node = f"cache:{route_id}"
+        classifier_node = f"classifier:{route_id}"
+        route_node = f"route:{route_id}"
+        outcome_node = f"outcome:{route_id}"
+        nodes.extend(
+            [
+                {
+                    "id": request_node,
+                    "kind": "request",
+                    "label": f"{decision.get('task_type') or 'unknown'} / {decision.get('complexity') or 'unknown'}",
+                    "route_id": route_id,
+                },
+                {
+                    "id": cache_node,
+                    "kind": "cache",
+                    "label": "cache hit" if decision.get("cache_hit") else "cache miss",
+                    "route_id": route_id,
+                },
+                {
+                    "id": classifier_node,
+                    "kind": "classifier",
+                    "label": str(decision.get("source") or "unknown"),
+                    "confidence": decision.get("confidence"),
+                    "route_id": route_id,
+                },
+                {
+                    "id": route_node,
+                    "kind": "route",
+                    "label": str(decision.get("score_source") or "prior"),
+                    "reason": decision.get("reason"),
+                    "route_id": route_id,
+                },
+            ]
+        )
+        edges.extend(
+            [
+                {"from": request_node, "to": cache_node, "kind": "feature_lookup"},
+                {"from": cache_node, "to": classifier_node, "kind": "decision"},
+                {"from": classifier_node, "to": route_node, "kind": "rank"},
+            ]
+        )
+
+        final_leg = next(
+            (
+                leg
+                for leg in reversed(legs)
+                if isinstance(leg, dict) and leg.get("leg_role") in {"primary", "fallback"}
+            ),
+            legs[-1] if legs else {},
+        )
+        final_leg = final_leg if isinstance(final_leg, dict) else {}
+        upstream_node = f"upstream:{route_id}"
+        nodes.append(
+            {
+                "id": upstream_node,
+                "kind": "upstream",
+                "label": str(final_leg.get("model_id") or "no model"),
+                "route_id": route_id,
+            }
+        )
+        edges.append({"from": route_node, "to": upstream_node, "kind": "upstream_attempt"})
+        outcome_ok = bool(final_leg.get("ok"))
+        nodes.append(
+            {
+                "id": outcome_node,
+                "kind": "outcome",
+                "label": "success" if outcome_ok else str(final_leg.get("status") or "unknown"),
+                "route_id": route_id,
+            }
+        )
+        edges.append({"from": upstream_node, "to": outcome_node, "kind": "result"})
+
+    return {
+        "route_count": route_count,
+        "nodes": nodes,
+        "edges": edges,
+    }
+
+
+@router.get("/governor/experiments")
+async def experiment_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    return dict(state.experiment_state)
+
+
+@router.post("/governor/experiments/canary")
+async def configure_canary(request: Request, body: CanaryRequest) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    state.experiment_state["mode"] = "canary"
+    state.experiment_state["canary_percent"] = body.percent
+    state.experiment_state["minimum_samples"] = body.minimum_samples
+    state.experiment_state["rollback_active"] = False
+    return dict(state.experiment_state)
+
+
+@router.post("/governor/experiments/shadow")
+async def configure_shadow(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    state.experiment_state["mode"] = "shadow"
+    state.experiment_state["rollback_active"] = False
+    return dict(state.experiment_state)
+
+
+@router.post("/governor/experiments/rollback")
+async def rollback_experiment(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    state.experiment_state["mode"] = "task_scores"
+    state.experiment_state["canary_percent"] = 0.0
+    state.experiment_state["rollback_active"] = True
+    return dict(state.experiment_state)
+
+
+@router.post("/governor/evals/replay")
+async def start_replay(request: Request, body: ReplayRequest) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if body.profile not in state.cfg.profiles:
+        raise HTTPException(status_code=400, detail=f"Unknown profile: {body.profile}")
+    replay_max_models = min(
+        state.cfg.evals.replay_max_models,
+        state.cfg.evals.top_k_per_profile,
+    )
+    if len(body.models) > replay_max_models:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Replay supports at most {replay_max_models} models",
+        )
+
+    from uuid import uuid4
+
+    run_id = str(uuid4())
+    state.replay_runs[run_id] = {
+        "run_id": run_id,
+        "status": "queued",
+        "profile": body.profile,
+        "models": list(body.models),
+        "limit_per_task_type": max(1, body.limit_per_task_type),
+        "results": [],
+    }
+    return dict(state.replay_runs[run_id])
+
+
+@router.get("/governor/evals/replay")
+async def replay_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    runs = list(reversed(list(state.replay_runs.values())))
+    return {"count": len(runs), "runs": [dict(run) for run in runs[:50]]}
+
+
+async def _execute_replay_background(state: Any, run_id: str) -> None:
+    import asyncio
+
+    from governor.evals.runner import (
+        ReplayRunner,
+        calculate_suite_hash,
+        load_tasks,
+        representative_tasks,
+    )
+
+    run = state.replay_runs.get(run_id)
+    if run is None:
+        return
+    tasks = representative_tasks(
+        load_tasks(profile=str(run["profile"])),
+        limit_per_task_type=int(run["limit_per_task_type"]),
+    )
+    models = list(run["models"]) if isinstance(run["models"], list) else []
+    runner = ReplayRunner(
+        state.cfg.upstream.base_url,
+        api_key=state.secrets.upstream_api_key,
+        transport=state.upstream._http._transport,
+    )
+    try:
+        results = await asyncio.wait_for(
+            runner.replay(
+                tasks=tasks,
+                models=models,
+                timeout_s=float(state.cfg.evals.replay_timeout_s),
+                concurrency=min(
+                    state.cfg.evals.replay_concurrency,
+                    len(models),
+                ),
+            ),
+            timeout=float(state.cfg.evals.replay_timeout_s),
+        )
+        run["status"] = "completed"
+        run["results"] = [
+            {
+                "task_id": result.task_id,
+                "model_id": result.model_id,
+                "passed": result.passed,
+                "score": result.score,
+                "detail": result.detail,
+            }
+            for result in results
+        ]
+        eval_repository = getattr(state, "eval_repository", None)
+        if eval_repository is not None:
+            try:
+                task_by_id = {task.id: task for task in tasks}
+                suite_hash = calculate_suite_hash(tasks)
+                eval_rows = [
+                    (
+                        result.model_id,
+                        result.task_id,
+                        str(run["profile"]),
+                        str(task_by_id[result.task_id].task_type),
+                        result.passed,
+                        result.score,
+                        result.detail,
+                    )
+                    for result in results
+                    if result.task_id in task_by_id
+                ]
+                await eval_repository.write_results(
+                    suite_hash=suite_hash,
+                    results=eval_rows,
+                )
+            except Exception:
+                pass
+    except TimeoutError:
+        run["status"] = "timeout"
+        run["results"] = []
+    except Exception:
+        run["status"] = "failed"
+        run["results"] = []
+    finally:
+        await runner.aclose()
+
+
+@router.post("/governor/evals/replay/{run_id}/run")
+async def execute_replay(
+    request: Request,
+    run_id: str,
+    background_tasks: BackgroundTasks,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    run = state.replay_runs.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Unknown replay run")
+    if run["status"] in {"running", "completed"}:
+        return dict(run)
+
+    models = list(run["models"]) if isinstance(run["models"], list) else []
+    if not models:
+        raise HTTPException(status_code=400, detail="Replay requires at least one model")
+    run["status"] = "running"
+    background_tasks.add_task(_execute_replay_background, state, run_id)
+    return dict(run)
+
+
 @router.get("/governor/calibration")
 async def calibration(request: Request) -> dict[str, Any]:
     _guard(request)
     state = request.app.state.gov
-    summary = calibration_summary(getattr(state, "calibration_pairs", []))
+    pairs_by_route: dict[str, tuple[float, float]] = {}
+    outcome_repository = getattr(state, "route_outcome_repository", None)
+    if outcome_repository is not None:
+        durable = await outcome_repository.list_recent(limit=10000)
+        for row in durable:
+            pairs_by_route[str(row["route_id"])] = (
+                float(row["confidence"]),
+                float(row["outcome"]),
+            )
+    for route_id, pair in getattr(state, "calibration_pairs_by_route", {}).items():
+        pairs_by_route.setdefault(str(route_id), (float(pair[0]), float(pair[1])))
+    pairs = list(pairs_by_route.values())
+    summary = calibration_summary(pairs)
     return {
         "sample_count": summary.sample_count,
         "mean_confidence": summary.mean_confidence,
@@ -393,6 +788,10 @@ async def safe_config(request: Request) -> dict[str, Any]:
             "confidence_threshold": cfg.decision.confidence_threshold,
             "route_integration": cfg.decision.route_integration,
             "task_score_weight": cfg.decision.task_score_weight,
+            "canary_percent": cfg.decision.canary_percent,
+            "canary_minimum_samples": cfg.decision.canary_minimum_samples,
+            "canary_rollback_failure_rate": cfg.decision.canary_rollback_failure_rate,
+            "canary_rollback_window_s": cfg.decision.canary_rollback_window_s,
         },
     }
 
@@ -654,6 +1053,12 @@ body {
 .decision-node span { color:var(--muted);font-size:11px; }
 .decision-arrow { color:var(--muted);text-align:center;font-size:18px; }
 .decision-breakdown { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px; }
+.decision-graph { display:grid;gap:10px;min-height:110px; }
+.decision-node-row { display:flex;align-items:center;gap:8px;overflow-x:auto;padding:4px 0; }
+.decision-node-row .graph-node { min-width:145px;border:1px solid var(--border);border-radius:10px;padding:9px;background:rgba(255,255,255,.018); }
+.decision-node-row .graph-node strong { display:block;font-size:12px; }
+.decision-node-row .graph-node span { display:block;color:var(--muted);font-size:11px;overflow-wrap:anywhere; }
+.decision-node-row .graph-arrow { color:var(--blue);font-weight:800; }
 .breakdown-list { display:grid;gap:8px; }
 .breakdown-row { display:grid;grid-template-columns:minmax(110px,.7fr) minmax(80px,1fr) 42px;gap:8px;align-items:center;font-size:12px; }
 .breakdown-row span { color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
@@ -949,6 +1354,33 @@ canvas { width:100%!important;height:100%!important; }
         <div class="decision-arrow">→</div>
         <div class="decision-node"><strong>Route & upstream</strong><span id="decision-flow-route">rank · pin · fallbacks</span></div>
       </div>
+    </article>
+    <article class="card" style="margin-bottom:14px">
+      <div class="card-head"><h2>Decision call graph</h2><span class="muted">real route traces</span></div>
+      <div id="decision-graph" class="decision-graph" aria-live="polite">
+        <div class="empty-state">No route graph evidence</div>
+      </div>
+    </article>
+    <article class="card" style="margin-bottom:14px">
+      <div class="card-head"><h2>Representative replay</h2><span class="muted">bounded held-out tasks</span></div>
+      <div class="toolbar">
+        <input class="search" id="replay-models" type="text" placeholder="Comma-separated upstream model IDs" aria-label="Replay model IDs">
+        <button class="icon-button" id="replay-run" type="button">Queue & run</button>
+      </div>
+      <div id="replay-status" class="kv-list"><div class="empty-state">No replay runs</div></div>
+    </article>
+    <article class="card" style="margin-bottom:14px">
+      <div class="card-head"><h2>Routing experiment</h2><span class="muted">shadow/canary/rollback</span></div>
+      <div class="toolbar">
+        <button class="icon-button" id="experiment-shadow" type="button">Enable shadow</button>
+        <button class="icon-button" id="experiment-canary" type="button">Enable 10% canary</button>
+        <button class="icon-button" id="experiment-rollback" type="button">Rollback</button>
+      </div>
+      <div id="experiment-status" class="kv-list"><div class="empty-state">Loading experiment status</div></div>
+    </article>
+    <article class="card" style="margin-bottom:14px">
+      <div class="card-head"><h2>Decision calibration</h2><span class="muted">labeled evidence only</span></div>
+      <div id="calibration-status" class="kv-list"><div class="empty-state">No labeled evidence</div></div>
     </article>
     <div class="decision-breakdown">
       <article class="card"><div class="card-head"><h2>Sources</h2><span class="muted">Jev · Clef · cache · heuristic</span></div><div class="breakdown-list" id="decision-source-breakdown"><div class="empty-state">No decisions recorded</div></div></article>
@@ -1497,6 +1929,71 @@ async function chatSend(){
     send.textContent="Send";
   }
 }
+async function refreshCalibration(){
+  try{
+    const status=await getJson("/governor/calibration");
+    document.getElementById("calibration-status").innerHTML=[
+      configRow("Samples",String(status.sample_count||0)),
+      configRow("Mean confidence",status.sample_count?(Math.round(status.mean_confidence*100)+"%"):"—"),
+      configRow("Mean labeled outcome",status.sample_count?(Math.round(status.mean_outcome*100)+"%"):"—"),
+      configRow("Brier score",status.sample_count?Number(status.brier_score).toFixed(3):"—"),
+      configRow("Basis",status.http_success_excluded?"eval / verified human":"—"),
+    ].join("");
+  }catch(e){
+    document.getElementById("calibration-status").innerHTML='<div class="empty-state">Calibration evidence unavailable</div>';
+  }
+}
+async function refreshExperiments(){
+  try{
+    const status=await getJson("/governor/experiments");
+    document.getElementById("experiment-status").innerHTML=[
+      configRow("Mode",status.mode||"task_scores"),
+      configRow("Canary",`${Math.round((status.canary_percent||0)*100)}%`),
+      configRow("Minimum samples",String(status.minimum_samples||100)),
+      configRow("Rollback",status.rollback_active?"active":"inactive"),
+    ].join("");
+  }catch(e){
+    document.getElementById("experiment-status").innerHTML='<div class="empty-state">Experiment status unavailable</div>';
+  }
+}
+async function setExperiment(path,body){
+  const response=await fetch(path,{method:"POST",headers:body?{"Content-Type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined});
+  if(!response.ok){await refreshExperiments();return;}
+  await refreshExperiments();
+}
+async function refreshReplay(){
+  try{
+    const payload=await getJson("/governor/evals/replay");
+    const runs=payload.runs||[];
+    document.getElementById("replay-status").innerHTML=runs.length?runs.slice(0,8).map(run=>{
+      const results=run.results||[];
+      const passed=results.filter(result=>result.passed).length;
+      return `<div class="kv-row"><span>${escapeHtml(run.status)} · ${escapeHtml(run.profile)} · ${escapeHtml(run.models?.join(", ")||"no model")}</span><strong>${results.length?`${passed}/${results.length} passed`:"Waiting"}</strong></div>`;
+    }).join(""):'<div class="empty-state">No replay runs</div>';
+  }catch(e){
+    document.getElementById("replay-status").innerHTML='<div class="empty-state">Replay status unavailable</div>';
+  }
+}
+async function runReplay(){
+  const input=document.getElementById("replay-models");
+  const models=(input?.value||"").split(",").map(value=>value.trim()).filter(Boolean);
+  if(!models.length){
+    document.getElementById("replay-status").innerHTML='<div class="empty-state">Enter at least one upstream model ID</div>';
+    return;
+  }
+  const queued=await fetch("/governor/evals/replay",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({profile:"coder",models,limit_per_task_type:1})});
+  if(!queued.ok){
+    document.getElementById("replay-status").innerHTML='<div class="empty-state">Replay could not be queued</div>';
+    return;
+  }
+  const run=await queued.json();
+  const executed=await fetch("/governor/evals/replay/"+encodeURIComponent(run.run_id)+"/run",{method:"POST"});
+  if(!executed.ok){
+    document.getElementById("replay-status").innerHTML='<div class="empty-state">Replay execution failed</div>';
+    return;
+  }
+  await refreshReplay();
+}
 function breakdownRows(values){
   const entries=Object.entries(values||{}).filter(([,count])=>Number(count)>0).sort((a,b)=>b[1]-a[1]);
   if(!entries.length)return '<div class="empty-state">No evidence recorded</div>';
@@ -1505,7 +2002,10 @@ function breakdownRows(values){
 }
 async function renderDecisions(){
   try{
-    const summary=await getJson("/governor/decisions");
+    const [summary,graph]=await Promise.all([
+      getJson("/governor/decisions"),
+      getJson("/governor/decisions/graph")
+    ]);
     document.getElementById("decision-count").textContent=summary.count||0;
     const cacheHit=(summary.cache?.hit||0);
     const cacheMiss=(summary.cache?.miss||0);
@@ -1520,6 +2020,18 @@ async function renderDecisions(){
     document.getElementById("decision-flow-chain").textContent=summary.count?Object.keys(summary.sources||{}).join(" · "):"No chain evidence";
     document.getElementById("decision-source-breakdown").innerHTML=breakdownRows(summary.sources);
     document.getElementById("decision-task-breakdown").innerHTML=breakdownRows(summary.task_types);
+    const graphRows=(graph.nodes||[]).reduce((routes,node)=>{
+      const routeId=node.route_id||"unknown";
+      if(!routes[routeId])routes[routeId]=[];
+      routes[routeId].push(node);
+      return routes;
+    },{});
+    const graphHtml=Object.entries(graphRows).slice(0,8).map(([routeId,nodes])=>{
+      const kindOrder=["request","cache","classifier","route","upstream","outcome"];
+      const ordered=kindOrder.map(kind=>nodes.find(node=>node.kind===kind)).filter(Boolean);
+      return `<div class="decision-node-row" data-route="${escapeHtml(routeId)}">${ordered.map((node,index)=>`${index?'<span class="graph-arrow">→</span>':""}<div class="graph-node"><strong>${escapeHtml(node.kind)}</strong><span>${escapeHtml(node.label||"—")}</span><span>${escapeHtml(routeId)}</span></div>`).join("")}</div>`;
+    }).join("");
+    document.getElementById("decision-graph").innerHTML=graphHtml||'<div class="empty-state">No route graph evidence</div>';
     const routes=summary.routes||[];
     document.getElementById("decision-trace-table").innerHTML=routes.length?routes.map(route=>{
       const confidence=route.confidence!==undefined?Math.round(Number(route.confidence)*100)+"%":"—";
@@ -1552,7 +2064,7 @@ function activateTab(tab){
   if(tab==="routes")renderRoutes();
   if(tab==="requests")renderRequests();
   if(tab==="metrics")renderMetrics();
-  if(tab==="decisions")renderDecisions();
+  if(tab==="decisions"){renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();}
   if(tab==="chat"){
     document.getElementById("chat-profile-value").textContent=chatProfile;
     if(!chatModelsLoaded)loadChatModels();
@@ -1599,7 +2111,11 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape")closeDrawers
 document.getElementById("refresh-routes").addEventListener("click",renderRoutes);
 document.getElementById("refresh-config").addEventListener("click",renderConfig);
 document.getElementById("refresh-metrics").addEventListener("click",renderMetrics);
-document.getElementById("refresh-decisions").addEventListener("click",renderDecisions);
+document.getElementById("refresh-decisions").addEventListener("click",()=>{renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();});
+document.getElementById("replay-run").addEventListener("click",runReplay);
+document.getElementById("experiment-shadow").addEventListener("click",()=>setExperiment("/governor/experiments/shadow"));
+document.getElementById("experiment-canary").addEventListener("click",()=>setExperiment("/governor/experiments/canary",{percent:0.10,minimum_samples:100}));
+document.getElementById("experiment-rollback").addEventListener("click",()=>setExperiment("/governor/experiments/rollback"));
 document.getElementById("decision-trace-table").addEventListener("click",event=>{
   const routeButton=event.target.closest("[data-route]");
   if(routeButton)openRouteDetail(routeButton.dataset.route);

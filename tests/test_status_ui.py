@@ -51,6 +51,16 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'id="view-requests"' in html
     assert 'id="view-metrics"' in html
     assert 'id="view-decisions"' in html
+    assert 'id="decision-graph"' in html
+    assert 'getJson("/governor/decisions/graph")' in html
+    assert 'id="replay-models"' in html
+    assert 'id="replay-run"' in html
+    assert 'id="replay-status"' in html
+    assert '"/governor/evals/replay"' in html
+    assert 'id="experiment-status"' in html
+    assert '"/governor/experiments"' in html
+    assert 'id="calibration-status"' in html
+    assert '"/governor/calibration"' in html
     assert 'data-tab="decisions"' in html
     assert 'id="view-chat"' in html
     assert 'id="view-settings"' in html

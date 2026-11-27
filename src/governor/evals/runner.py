@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 import re
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -64,6 +66,24 @@ def load_tasks(
         )
         tasks.append(task)
     return tasks
+
+
+def representative_tasks(
+    tasks: list[EvalTask],
+    *,
+    limit_per_task_type: int = 1,
+) -> list[EvalTask]:
+    """Choose a bounded, deterministic cross-section of held-out tasks."""
+    limit = max(1, limit_per_task_type)
+    counts: dict[str, int] = {}
+    selected: list[EvalTask] = []
+    for task in tasks:
+        count = counts.get(task.task_type, 0)
+        if count >= limit:
+            continue
+        counts[task.task_type] = count + 1
+        selected.append(task)
+    return selected
 
 
 def calculate_suite_hash(tasks: list[EvalTask]) -> str:
@@ -222,6 +242,104 @@ def grade_task(task: EvalTask, answer: str, timeout_s: float) -> EvalResult:
             result.detail,
         )
     return EvalResult(task.id, False, 0.0, f"Unknown grader kind: {kind}")
+
+
+@dataclass(frozen=True)
+class ReplayResult:
+    task_id: str
+    model_id: str
+    passed: bool
+    score: float
+    detail: str
+
+
+class ReplayRunner:
+    def __init__(
+        self,
+        base_url: str,
+        *,
+        api_key: str = "",
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
+        self._http = httpx.AsyncClient(
+            base_url=base_url.rstrip("/") + "/",
+            headers=headers,
+            transport=transport,
+        )
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def replay(
+        self,
+        *,
+        tasks: list[EvalTask],
+        models: list[str],
+        timeout_s: float,
+        concurrency: int = 2,
+    ) -> list[ReplayResult]:
+        semaphore = asyncio.Semaphore(max(1, concurrency))
+
+        async def one(task: EvalTask, model_id: str) -> ReplayResult:
+            async with semaphore:
+                body: dict[str, Any] = {
+                    "model": model_id,
+                    "messages": [{"role": "user", "content": task.prompt}],
+                    "stream": False,
+                    "max_tokens": 512,
+                }
+                if task.tools:
+                    body["tools"] = task.tools
+                try:
+                    response = await self._http.post(
+                        "chat/completions",
+                        json=body,
+                        timeout=timeout_s,
+                    )
+                    payload = response.json()
+                    choices = payload.get("choices") if isinstance(payload, dict) else None
+                    if not isinstance(choices, list) or not choices:
+                        return ReplayResult(
+                            task.id,
+                            model_id,
+                            False,
+                            0.0,
+                            f"HTTP {response.status_code}: no choices",
+                        )
+                    message = choices[0].get("message") if isinstance(choices[0], dict) else None
+                    if not isinstance(message, dict):
+                        return ReplayResult(task.id, model_id, False, 0.0, "No message")
+                    content = message.get("content")
+                    tool_calls = message.get("tool_calls")
+                    if content is not None:
+                        answer = str(content)
+                    elif isinstance(tool_calls, list) and tool_calls:
+                        first = tool_calls[0]
+                        answer = json.dumps(first)
+                    else:
+                        answer = ""
+                    graded = grade_task(task, answer, timeout_s)
+                    return ReplayResult(
+                        task.id,
+                        model_id,
+                        graded.passed,
+                        graded.score,
+                        graded.detail,
+                    )
+                except (httpx.HTTPError, ValueError, TimeoutError) as exc:
+                    return ReplayResult(
+                        task.id,
+                        model_id,
+                        False,
+                        0.0,
+                        f"{type(exc).__name__}: replay call failed",
+                    )
+
+        output = await asyncio.gather(
+            *(one(task, model_id) for task in tasks for model_id in models)
+        )
+        return list(output)
 
 
 def main() -> None:

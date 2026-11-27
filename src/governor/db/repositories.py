@@ -19,7 +19,12 @@ from governor.db.models import (
     ScoreSnapshot,
     Upstream,
 )
-from governor.db.models import RouteTrace as RouteTraceRow
+from governor.db.models import (
+    RouteOutcome as RouteOutcomeRow,
+)
+from governor.db.models import (
+    RouteTrace as RouteTraceRow,
+)
 from governor.router.scoring import (
     EvalOutcome,
     ProbeOutcome,
@@ -418,3 +423,52 @@ class RouteTraceRepository:
             "decision": decision,
             "legs": legs,
         }
+
+
+class RouteOutcomeRepository:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def insert(
+        self,
+        *,
+        route_id: str,
+        confidence: float,
+        outcome: float,
+        basis: str,
+    ) -> None:
+        try:
+            async with self._session_factory() as session:
+                session.add(
+                    RouteOutcomeRow(
+                        route_id=UUID(route_id),
+                        confidence=confidence,
+                        outcome=outcome,
+                        basis=basis,
+                        at=datetime.now(UTC),
+                    )
+                )
+                await session.commit()
+        except Exception:
+            return
+
+    async def list_recent(self, limit: int = 10000) -> list[dict[str, object]]:
+        try:
+            async with self._session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(RouteOutcomeRow).order_by(desc(RouteOutcomeRow.at)).limit(limit)
+                    )
+                ).scalars()
+                return [
+                    {
+                        "route_id": str(row.route_id),
+                        "confidence": float(row.confidence),
+                        "outcome": float(row.outcome),
+                        "basis": row.basis,
+                        "at": row.at.timestamp(),
+                    }
+                    for row in rows
+                ]
+        except Exception:
+            return []

@@ -89,8 +89,12 @@ class DecisionConfig(BaseModel):
     cache_ttl_s: int = 600
     hard_prompt_tokens: int = 30000
     confidence_threshold: float = 0.6
-    route_integration: Literal["off", "task_scores", "shadow"] = "task_scores"
+    route_integration: Literal["off", "task_scores", "shadow", "canary"] = "task_scores"
     task_score_weight: float = Field(default=0.35, ge=0.0, le=1.0)
+    canary_percent: float = Field(default=0.0, ge=0.0, le=1.0)
+    canary_minimum_samples: int = Field(default=100, ge=1)
+    canary_rollback_failure_rate: float = Field(default=0.20, ge=0.0, le=1.0)
+    canary_rollback_window_s: int = Field(default=3600, ge=60)
     heuristic_confidence: HeuristicConfidenceConfig = Field(
         default_factory=HeuristicConfidenceConfig
     )
@@ -135,6 +139,9 @@ class EvalsConfig(BaseModel):
     schedule_cron: str = "30 3 * * *"
     top_k_per_profile: int = 8
     sandbox_timeout_s: int = 60
+    replay_timeout_s: int = 300
+    replay_concurrency: int = 2
+    replay_max_models: int = 8
 
 
 class StorageConfig(BaseModel):
