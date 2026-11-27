@@ -84,6 +84,7 @@ async def test_admin_route_list_and_safe_config(
             "attempted_models": ["oc/jev-1.13-free"],
         }
         routes = await client.get("/governor/routes")
+        decisions = await client.get("/governor/decisions")
         config = await client.get("/governor/config")
 
     assert routes.status_code == 200
@@ -93,6 +94,10 @@ async def test_admin_route_list_and_safe_config(
     assert routes.json()[0]["decision"]["task_type"] == "debug"
     assert routes.json()[0]["decision"]["complexity"] == "hard"
     assert routes.json()[0]["decision"]["source"] == "oc/jev-1.13-free"
+    assert decisions.status_code == 200
+    assert decisions.json()["count"] == 1
+    assert decisions.json()["sources"]["oc/jev-1.13-free"] == 1
+    assert decisions.json()["task_types"]["debug"] == 1
     assert config.status_code == 200
     assert set(config.json()["profiles"]) == {"coder", "coder-high", "vision"}
     assert "api_keys" not in config.json()

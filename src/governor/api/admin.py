@@ -205,6 +205,29 @@ async def route_list(request: Request) -> list[dict[str, Any]]:
     ]
 
 
+@router.get("/governor/decisions")
+async def decision_summary(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    decisions = [
+        {"route_id": route_id, **decision}
+        for route_id, decision in reversed(list(state.route_decisions.items()))
+        if decision
+    ]
+    return {
+        "count": len(decisions),
+        "sources": dict(Counter(str(d.get("source") or "unknown") for d in decisions)),
+        "task_types": dict(Counter(str(d.get("task_type") or "unknown") for d in decisions)),
+        "complexities": dict(Counter(str(d.get("complexity") or "unknown") for d in decisions)),
+        "cache": dict(Counter("hit" if d.get("cache_hit") else "miss" for d in decisions)),
+        "timeouts": dict(
+            Counter("timeout" if d.get("timeout") else "completed" for d in decisions)
+        ),
+        "attempts": sum(len(d.get("attempted_models") or []) for d in decisions),
+        "routes": decisions[:50],
+    }
+
+
 @router.get("/governor/config")
 async def safe_config(request: Request) -> dict[str, Any]:
     _guard(request)
@@ -508,6 +531,22 @@ body {
 .request-toolbar { display:flex;gap:8px;align-items:center;flex-wrap:wrap; }
 .request-toolbar .search { flex:1 1 260px; }
 .data-freshness { color:var(--muted);font-size:11px; }
+.decision-grid { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:14px; }
+.decision-flow { display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;align-items:center;margin-bottom:14px; }
+.decision-node {
+  min-height:82px;border:1px solid var(--border);border-radius:10px;padding:10px;
+  background:rgba(255,255,255,.018);text-align:center;
+}
+.decision-node strong { display:block;font-size:12px;margin-bottom:5px; }
+.decision-node span { color:var(--muted);font-size:11px; }
+.decision-arrow { color:var(--muted);text-align:center;font-size:18px; }
+.decision-breakdown { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px; }
+.breakdown-list { display:grid;gap:8px; }
+.breakdown-row { display:grid;grid-template-columns:minmax(110px,.7fr) minmax(80px,1fr) 42px;gap:8px;align-items:center;font-size:12px; }
+.breakdown-row span { color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.breakdown-row strong { text-align:right;font-size:12px; }
+.breakdown-bar { height:7px;border-radius:999px;background:rgba(148,163,184,.12);overflow:hidden; }
+.breakdown-bar i { display:block;height:100%;background:linear-gradient(90deg,var(--blue),var(--purple));border-radius:999px; }
 .chat-layout { display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:14px;min-height:calc(100vh - 190px); }
 .chat-panel,.chat-meta { min-height:0; }
 .chat-panel { display:flex;flex-direction:column;overflow:hidden;height:calc(100vh - 190px); }
@@ -611,8 +650,8 @@ td { padding:10px 8px;border-bottom:1px solid rgba(148,163,184,.08); }
 .failure strong { color:var(--red); }
 .error-empty { color:var(--muted);text-align:center;padding:24px 8px; }
 canvas { width:100%!important;height:100%!important; }
-@media (max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.middle,.bottom{grid-template-columns:1fr}.config-grid{grid-template-columns:1fr}.profile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:760px){.shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto;display:block}.nav{display:grid;grid-template-columns:repeat(3,1fr);max-height:none;overflow:visible;padding-bottom:0}.nav-label{display:none}.sidebar-foot{display:none}.main{padding:18px}.kpis{grid-template-columns:1fr 1fr}.card{overflow:hidden}.toolbar{align-items:flex-start}.toolbar-actions{flex-wrap:wrap}.profile-grid{grid-template-columns:1fr}.metric-grid{grid-template-columns:1fr}.chat-layout{grid-template-columns:1fr}.chat-meta{order:-1}.chat-panel{height:calc(100vh - 280px)}.topbar{gap:12px}.time-window{display:none}}
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.middle,.bottom{grid-template-columns:1fr}.config-grid{grid-template-columns:1fr}.profile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.decision-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.decision-flow{grid-template-columns:repeat(3,minmax(0,1fr))}.decision-flow .decision-arrow{display:none}}
+@media (max-width:760px){.shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto;display:block}.nav{display:grid;grid-template-columns:repeat(3,1fr);max-height:none;overflow:visible;padding-bottom:0}.nav-label{display:none}.sidebar-foot{display:none}.main{padding:18px}.kpis{grid-template-columns:1fr 1fr}.card{overflow:hidden}.toolbar{align-items:flex-start}.toolbar-actions{flex-wrap:wrap}.profile-grid{grid-template-columns:1fr}.metric-grid{grid-template-columns:1fr}.decision-grid{grid-template-columns:1fr 1fr}.decision-flow{grid-template-columns:1fr}.decision-breakdown{grid-template-columns:1fr}.chat-layout{grid-template-columns:1fr}.chat-meta{order:-1}.chat-panel{height:calc(100vh - 280px)}.topbar{gap:12px}.time-window{display:none}}
 @media (max-width:480px){.kpis{grid-template-columns:1fr}.topbar{align-items:flex-start}.nav{grid-template-columns:repeat(2,1fr)}.toolbar{flex-direction:column}.search{width:100%}.detail-grid{grid-template-columns:1fr}.detail-drawer{width:100vw}.live{display:none}.chat-layout{min-height:0}.chat-meta{display:none}.chat-panel{height:calc(100vh - 240px)}.chat-input-row{grid-template-columns:minmax(0,1fr) 74px}.send-button{min-width:74px}}
 </style>
 </head>
@@ -626,6 +665,7 @@ canvas { width:100%!important;height:100%!important; }
     <button data-tab="models"><span class="nav-icon">◫</span>Models</button>
     <button data-tab="routes"><span class="nav-icon">↗</span>Routes</button>
     <button data-tab="requests"><span class="nav-icon">≡</span>Requests</button>
+    <button data-tab="decisions"><span class="nav-icon">◇</span>Decisions</button>
     <button data-tab="chat"><span class="nav-icon">✦</span>Chat</button>
     <div class="nav-label">Manage</div>
     <button data-tab="metrics"><span class="nav-icon">⌁</span>Metrics</button>
@@ -774,6 +814,41 @@ canvas { width:100%!important;height:100%!important; }
       </aside>
     </div>
   </section>
+  <section id="view-decisions" class="view" aria-label="System One decisions" aria-hidden="true" inert>
+    <div class="toolbar">
+      <span class="muted">Live in-process decision telemetry</span>
+      <button class="icon-button" id="refresh-decisions" type="button">Refresh</button>
+    </div>
+    <div class="decision-grid">
+      <article class="card kpi"><div class="kpi-head"><span>Decisions</span><div class="kpi-icon">◇</div></div><div class="kpi-value" id="decision-count">0</div><div class="kpi-sub">captured traces</div></article>
+      <article class="card kpi"><div class="kpi-head"><span>Cache hit</span><div class="kpi-icon">◫</div></div><div class="kpi-value" id="decision-cache-hit">—</div><div class="kpi-sub">Redis decision cache</div></article>
+      <article class="card kpi"><div class="kpi-head"><span>Timeout</span><div class="kpi-icon">◷</div></div><div class="kpi-value" id="decision-timeout">—</div><div class="kpi-sub">1.2s configured budget</div></article>
+      <article class="card kpi"><div class="kpi-head"><span>Avg duration</span><div class="kpi-icon">↗</div></div><div class="kpi-value" id="decision-duration">—</div><div class="kpi-sub">recent live decisions</div></article>
+    </div>
+    <article class="card" style="margin-bottom:14px">
+      <div class="card-head"><h2>Decision pipeline</h2><span class="muted">request to upstream</span></div>
+      <div class="decision-flow">
+        <div class="decision-node"><strong>Request features</strong><span>profile · tools · vision · tokens</span></div>
+        <div class="decision-arrow">→</div>
+        <div class="decision-node"><strong>Decision cache</strong><span id="decision-flow-cache">Redis cache</span></div>
+        <div class="decision-arrow">→</div>
+        <div class="decision-node"><strong>System One chain</strong><span id="decision-flow-chain">Jev / Clef / heuristic</span></div>
+        <div class="decision-arrow">→</div>
+        <div class="decision-node"><strong>Route & upstream</strong><span id="decision-flow-route">rank · pin · fallbacks</span></div>
+      </div>
+    </article>
+    <div class="decision-breakdown">
+      <article class="card"><div class="card-head"><h2>Sources</h2><span class="muted">Jev · Clef · cache · heuristic</span></div><div class="breakdown-list" id="decision-source-breakdown"><div class="empty-state">No decisions recorded</div></div></article>
+      <article class="card"><div class="card-head"><h2>Task types</h2><span class="muted">classified work</span></div><div class="breakdown-list" id="decision-task-breakdown"><div class="empty-state">No decisions recorded</div></div></article>
+    </div>
+    <article class="card" style="margin-top:14px">
+      <div class="card-head"><h2>Recent decision traces</h2><span class="muted">in-process</span></div>
+      <div class="table-wrap"><table class="routes-table">
+        <thead><tr><th>Route ID</th><th>Source</th><th>Task</th><th>Complexity</th><th>Confidence</th><th>Cache</th><th>Duration</th></tr></thead>
+        <tbody id="decision-trace-table"><tr><td colspan="7" class="empty-state">No System One decisions recorded</td></tr></tbody>
+      </table></div>
+    </article>
+  </section>
   <section id="view-settings" class="view" aria-label="Governor settings" aria-hidden="true" inert>
     <div class="toolbar">
       <span class="muted">Read-only runtime configuration</span>
@@ -866,6 +941,7 @@ const tabMeta={
   routes:{title:"Route decisions",subtitle:"Recent in-process routing decisions and upstream legs"},
   requests:{title:"Request logs",subtitle:"In-process request records and route outcomes"},
   metrics:{title:"Prometheus metrics",subtitle:"Traffic, fallbacks, health and scrape freshness"},
+  decisions:{title:"System One decisions",subtitle:"Classifier chain, cache, task, complexity, and routing trace"},
   chat:{title:"Chat test console",subtitle:"Send prompts to coder, coder-high, and vision profiles"},
   settings:{title:"Runtime settings",subtitle:"Non-secret configuration loaded by Governor"}
 };
@@ -1274,6 +1350,39 @@ async function chatSend(){
     send.textContent="Send";
   }
 }
+function breakdownRows(values){
+  const entries=Object.entries(values||{}).filter(([,count])=>Number(count)>0).sort((a,b)=>b[1]-a[1]);
+  if(!entries.length)return '<div class="empty-state">No evidence recorded</div>';
+  const max=Math.max(...entries.map(([,count])=>Number(count)||0),1);
+  return entries.map(([label,count])=>`<div class="breakdown-row"><span title="${escapeHtml(label)}">${escapeHtml(label)}</span><div class="breakdown-bar"><i style="width:${Math.round(Number(count)/max*100)}%"></i></div><strong>${escapeHtml(count)}</strong></div>`).join("");
+}
+async function renderDecisions(){
+  try{
+    const summary=await getJson("/governor/decisions");
+    document.getElementById("decision-count").textContent=summary.count||0;
+    const cacheHit=(summary.cache?.hit||0);
+    const cacheMiss=(summary.cache?.miss||0);
+    const cacheTotal=cacheHit+cacheMiss;
+    document.getElementById("decision-cache-hit").textContent=cacheTotal?Math.round(cacheHit/cacheTotal*100)+"%":"—";
+    const timeoutCount=(summary.timeouts?.timeout||0);
+    document.getElementById("decision-timeout").textContent=summary.count?Math.round(timeoutCount/summary.count*100)+"%":"—";
+    const durations=(summary.routes||[]).map(route=>Number(route.duration_ms)||0).filter(value=>value>0);
+    const average=durations.length?durations.reduce((sum,value)=>sum+value,0)/durations.length:0;
+    document.getElementById("decision-duration").textContent=durations.length?Math.round(average)+" ms":"—";
+    document.getElementById("decision-flow-cache").textContent=cacheTotal?`${cacheHit} hit · ${cacheMiss} miss`:"No cache evidence";
+    document.getElementById("decision-flow-chain").textContent=summary.count?Object.keys(summary.sources||{}).join(" · "):"No chain evidence";
+    document.getElementById("decision-source-breakdown").innerHTML=breakdownRows(summary.sources);
+    document.getElementById("decision-task-breakdown").innerHTML=breakdownRows(summary.task_types);
+    const routes=summary.routes||[];
+    document.getElementById("decision-trace-table").innerHTML=routes.length?routes.map(route=>{
+      const confidence=route.confidence!==undefined?Math.round(Number(route.confidence)*100)+"%":"—";
+      return `<tr><td class="route-id"><button class="row-link" type="button" data-route="${escapeHtml(route.route_id)}">${escapeHtml(route.route_id)}</button></td><td>${escapeHtml(route.source||"unknown")}</td><td>${escapeHtml(route.task_type||"unknown")}</td><td>${escapeHtml(route.complexity||"unknown")}</td><td>${confidence}</td><td>${route.cache_hit?"Hit":"Miss"}</td><td>${route.duration_ms!==undefined?route.duration_ms+" ms":"—"}</td></tr>`;
+    }).join(""):'<tr><td colspan="7" class="empty-state">No System One decisions recorded</td></tr>';
+  }catch(e){
+    document.getElementById("decision-count").textContent="—";
+    document.getElementById("decision-source-breakdown").innerHTML='<div class="empty-state">Decision evidence unavailable</div>';
+  }
+}
 function activateTab(tab){
   if(!tabMeta[tab])tab="overview";
   document.querySelectorAll(".nav button").forEach(button=>{
@@ -1296,6 +1405,7 @@ function activateTab(tab){
   if(tab==="routes")renderRoutes();
   if(tab==="requests")renderRoutes();
   if(tab==="metrics")renderMetrics();
+  if(tab==="decisions")renderDecisions();
   if(tab==="chat"){
     document.getElementById("chat-profile-value").textContent=chatProfile;
     if(!chatModelsLoaded)loadChatModels();
@@ -1342,6 +1452,11 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape")closeDrawers
 document.getElementById("refresh-routes").addEventListener("click",renderRoutes);
 document.getElementById("refresh-config").addEventListener("click",renderConfig);
 document.getElementById("refresh-metrics").addEventListener("click",renderMetrics);
+document.getElementById("refresh-decisions").addEventListener("click",renderDecisions);
+document.getElementById("decision-trace-table").addEventListener("click",event=>{
+  const routeButton=event.target.closest("[data-route]");
+  if(routeButton)openRouteDetail(routeButton.dataset.route);
+});
 document.getElementById("chat-model-select").addEventListener("change",event=>{
   chatProfile=event.target.value||"coder";
   document.getElementById("chat-profile-value").textContent=chatProfile;

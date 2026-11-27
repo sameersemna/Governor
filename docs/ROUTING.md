@@ -109,6 +109,11 @@ classifier-chain attempts, score source, and final route reason. Prometheus expo
 `governor_decision_duration_seconds`. Prompt text and route IDs are not used as metric
 labels.
 
+The admin UI exposes these traces through `Routes`, `Requests`, and `Decisions`.
+Calibration accuracy, downstream answer quality, shadow evaluations and canary effects
+are not reported until they are produced by a real labeled/evaluated dataset. Confidence
+values are therefore classifier confidence, not verified downstream success probability.
+
 P2-T7 stores the last route ID for the same session and text hash at
 `gov:lastreq:{session_key}` for `routing.client_retry_ttl_s`. A repeated request within
 that window marks the upstream leg `client_retry=true`, which reduces its passive quality

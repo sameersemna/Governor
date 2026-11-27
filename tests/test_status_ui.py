@@ -50,6 +50,8 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'id="view-routes"' in html
     assert 'id="view-requests"' in html
     assert 'id="view-metrics"' in html
+    assert 'id="view-decisions"' in html
+    assert 'data-tab="decisions"' in html
     assert 'id="view-chat"' in html
     assert 'id="view-settings"' in html
     assert 'id="chat-profile"' in html
