@@ -31,8 +31,8 @@ async def test_governor_ui_returns_single_html_page(
 
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
-    assert "Governor Status" in response.text
-    assert "Rankings" in response.text
-    assert "Health" in response.text
+    assert "Governor Operations" in response.text
+    assert "Routing leaderboard" in response.text
+    assert "Model health" in response.text
     assert "Recent failures" in response.text
     assert "Upstream" in response.text

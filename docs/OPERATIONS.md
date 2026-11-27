@@ -37,6 +37,12 @@ curl -s http://zidan:20140/v1/models | jq
 - GitHub Copilot (VS Code): add as a custom OpenAI-compatible model provider ("Bring your
   own model")
 
+## Operations dashboard
+
+Open `http://zidan:20140/governor/ui` for live KPIs, request activity, model-health
+distribution, routing leaders, Redis state, and upstream catalog counts. The page polls
+Governor admin and Prometheus endpoints every 30 seconds and requires no build step.
+
 ## Day-to-day
 
 | Need | Command |

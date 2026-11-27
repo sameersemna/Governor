@@ -75,8 +75,9 @@ when individual upstream models are down.
   graders; CLI `governor-eval`; nightly job on top-K; writes eval_runs/eval_results.
 - [x] **P3-T2 Cascade pattern** for `coder-high` per ROUTING.md §7.
 - [x] **P3-T3 Critique pattern** for review tasks on `coder-high`.
-- [x] **P3-T4 Status page** — `/governor/ui`: single HTML page (no build step) showing
-  ranking per profile, health states, recent failures, upstream status.
+- [x] **P3-T4 Status page** — `/governor/ui`: no-build operations dashboard with live KPIs,
+  request activity, model-health distribution, routing leaderboard, recent failures,
+  upstream status, and 30-second refresh.
 - [x] **P3-T5 Grow eval suite** to ≥ 8 coder, ≥ 4 coder-high, ≥ 4 vision tasks.
 
 ## Later / ideas

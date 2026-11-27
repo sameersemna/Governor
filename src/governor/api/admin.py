@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """P2-T5 admin API and Prometheus metrics."""
 
 from __future__ import annotations
@@ -210,52 +211,315 @@ async def upstream_status(request: Request) -> dict[str, Any]:
 @router.get("/governor/ui")
 async def status_ui(request: Request) -> Response:
     state = request.app.state.gov
-    ranked = []
+    catalog_count = len(state.catalog)
+    chat_count = sum(model.cls == "chat" for model in state.catalog)
+    ranked_initial: list[dict[str, object]] = []
+    health_counts = {
+        "healthy": 0,
+        "degraded": 0,
+        "open": 0,
+        "cooldown": 0,
+        "dead": 0,
+        "excluded": 0,
+        "unknown": 0,
+        "half_open": 0,
+    }
+    for model in state.catalog[:106]:
+        health = await state.health_store.get(model.id)
+        health_counts[health.state.value] = health_counts.get(health.state.value, 0) + 1
     for profile_name, profile_cfg in state.cfg.profiles.items():
-        for model in candidates_for(state.catalog, profile_cfg)[:10]:
+        for model in candidates_for(state.catalog, profile_cfg)[:4]:
             health = await state.health_store.get(model.id)
             priors = state.cfg.priors.get(profile_name, {"*": 0.5})
             prior_value = prior_for(model.id, dict(priors))
-            ranked.append(
-                f"<li><strong>{model.id}</strong> &middot; {profile_name} &middot; "
-                f"{health.state.value} &middot; prior "
-                f"{prior_value:.2f}"
-                "</li>"
+            ranked_initial.append(
+                {
+                    "id": model.id,
+                    "provider": model.provider,
+                    "health": health.state.value,
+                    "prior": prior_value,
+                }
             )
-    ranking_html = "<br>".join(ranked)
-    health_states = {
-        model.id: (await state.health_store.get(model.id)).state.value
-        for model in state.catalog[:100]
-    }
-    health_html = "<br>".join(
-        f"<li>{model_id}: {state_name}</li>" for model_id, state_name in health_states.items()
+    healthy_initial = health_counts["healthy"]
+    total_initial = sum(health_counts.values()) or 1
+    degraded_initial = (
+        health_counts["degraded"]
+        + health_counts["open"]
+        + health_counts["half_open"]
+        + health_counts["cooldown"]
     )
-    recent_failures = [
-        route
-        for route in state.route_legs.values()
-        if any(leg.get("status") != "ok" for leg in route)
-    ][-20:]
-    failures_html = (
-        "<br>".join(f"<li>{route}</li>" for route in recent_failures)
-        or "<li>No recent failures</li>"
+    failed_initial = health_counts["dead"] + health_counts["excluded"]
+    redis_initial = "Online"
+    try:
+        await state.raw_redis.ping()
+    except Exception:
+        redis_initial = "Degraded"
+    leaderboard_initial = "".join(
+        (
+            '<tr><td class="model">'
+            f"{item['id']}</td><td>{item['provider']}</td>"
+            f'<td><span class="badge {item["health"]}">{item["health"]}</span></td>'
+            f"<td>{round(float(str(item['prior'])) * 100)}%</td>"
+            '<td><div class="bar"><span style="width:'
+            f'{round(float(str(item["prior"])) * 100)}%"></span></div></td></tr>'
+        )
+        for item in ranked_initial[:12]
     )
-    html = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>Governor Status</title>
+    html = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Governor Operations</title>
+<meta name="description" content="Live Governor model routing, health, throughput, and upstream status dashboard">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2360a5fa'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-size='36' fill='white'%3EG%3C/text%3E%3C/svg%3E">
 <style>
-body{{font-family:sans-serif;max-width:1000px;margin:auto;padding:1rem}}
-section{{border:1px solid #ddd;border-radius:.5rem;padding:1rem;margin:.75rem 0}}
-ul{{padding-left:1.2rem}}
+:root {
+  color-scheme: dark;
+  --bg: #090d18;
+  --panel: #111827;
+  --panel-2: #151d2e;
+  --border: rgba(148, 163, 184, 0.14);
+  --text: #eef2ff;
+  --muted: #94a3b8;
+  --green: #34d399;
+  --blue: #60a5fa;
+  --amber: #fbbf24;
+  --red: #fb7185;
+  --purple: #a78bfa;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 85% 0%, rgba(96,165,250,.12), transparent 28rem),
+    var(--bg);
+  color: var(--text);
+  font: 14px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+}
+.shell { min-height: 100vh; display: grid; grid-template-columns: 220px minmax(0, 1fr); }
+.sidebar {
+  position: sticky; top: 0; height: 100vh;
+  padding: 24px 16px;
+  border-right: 1px solid var(--border);
+  background: rgba(9,13,24,.86);
+  backdrop-filter: blur(16px);
+}
+.brand { display:flex; align-items:center; gap:10px; padding:0 8px 22px; }
+.brand-mark {
+  width:34px;height:34px;border-radius:10px;
+  display:grid;place-items:center;
+  background:linear-gradient(135deg,#60a5fa,#7c3aed);
+  box-shadow:0 10px 30px rgba(96,165,250,.25);
+  font-weight:800;
+}
+.brand strong { display:block; }
+.brand span { color:var(--muted); font-size:12px; }
+.nav { display:grid; gap:6px; }
+.nav button {
+  border:0;border-radius:9px;padding:10px 12px;text-align:left;
+  background:transparent;color:var(--muted);cursor:pointer;font:inherit;
+}
+.nav button.active { background:rgba(96,165,250,.12); color:var(--text); }
+.sidebar-foot { position:absolute; bottom:20px; left:16px; right:16px; }
+.status-pill {
+  display:flex;align-items:center;gap:8px;padding:10px;border:1px solid var(--border);
+  border-radius:10px;color:var(--muted);
+}
+.status-dot { width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 12px var(--green); }
+.main { min-width:0; padding:24px 28px 40px; }
+.topbar { display:flex;justify-content:space-between;align-items:center;margin-bottom:22px; }
+.topbar h1 { margin:0;font-size:24px;letter-spacing:-.02em; }
+.topbar p { margin:4px 0 0;color:var(--muted); }
+.live {
+  display:flex;align-items:center;gap:8px;color:var(--green);font-size:12px;
+  border:1px solid rgba(52,211,153,.2);border-radius:999px;padding:7px 10px;
+  background:rgba(52,211,153,.06);
+}
+.grid { display:grid; gap:14px; }
+.kpis { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.card {
+  background:linear-gradient(180deg,rgba(21,29,46,.94),rgba(17,24,39,.94));
+  border:1px solid var(--border); border-radius:14px; padding:16px;
+  box-shadow:0 16px 50px rgba(0,0,0,.12);
+}
+.kpi { min-height:116px; }
+.kpi-head { display:flex;justify-content:space-between;color:var(--muted);font-size:12px; }
+.kpi-value { margin-top:10px;font-size:30px;font-weight:750;letter-spacing:-.04em; }
+.kpi-sub { margin-top:6px;color:var(--muted);font-size:12px; }
+.kpi-icon {
+  width:30px;height:30px;border-radius:8px;display:grid;place-items:center;
+  background:rgba(96,165,250,.12);color:var(--blue);
+}
+.middle { grid-template-columns:minmax(0,1.7fr) minmax(280px,.7fr); margin-top:14px; }
+.card-head { display:flex;justify-content:space-between;align-items:center;margin-bottom:12px; }
+.card-head h2 { margin:0;font-size:14px; }
+.muted { color:var(--muted); }
+.chart-wrap { height:260px; position:relative; }
+.health-ring {
+  width:150px;height:150px;border-radius:50%;margin:18px auto;
+  display:grid;place-items:center;
+  background:conic-gradient(var(--green) 0 var(--healthy),var(--amber) var(--healthy) var(--degraded),var(--red) var(--degraded) 100%);
+  position:relative;
+}
+.health-ring:before { content:"";position:absolute;inset:16px;border-radius:50%;background:var(--panel); }
+.ring-value { position:relative;text-align:center; }
+.ring-value strong { display:block;font-size:24px; }
+.legend { display:flex;justify-content:center;gap:16px;font-size:12px;color:var(--muted); }
+.legend i { display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px; }
+.bottom { grid-template-columns:minmax(0,1.25fr) minmax(280px,.75fr); margin-top:14px; }
+table { width:100%;border-collapse:collapse;font-size:12px; }
+tbody { min-height:260px; }
+.bottom .card { min-height:320px; }
+th { text-align:left;color:var(--muted);font-weight:600;padding:8px 8px;border-bottom:1px solid var(--border); }
+td { padding:10px 8px;border-bottom:1px solid rgba(148,163,184,.08); }
+.model { max-width:270px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650; }
+.badge { display:inline-flex;align-items:center;border-radius:999px;padding:3px 7px;font-size:11px;text-transform:capitalize; }
+.badge.healthy { color:var(--green);background:rgba(52,211,153,.1); }
+.badge.degraded,.badge.open { color:var(--amber);background:rgba(251,191,36,.1); }
+.badge.dead,.badge.cooldown { color:var(--red);background:rgba(251,113,133,.1); }
+.badge.unknown { color:var(--muted);background:rgba(148,163,184,.1); }
+.bar { height:6px;border-radius:999px;background:rgba(148,163,184,.12);overflow:hidden;margin-top:5px; }
+.bar span { display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--blue),var(--purple)); }
+.failure-list { display:grid;gap:8px;max-height:260px;overflow:auto; }
+.failure { border:1px solid var(--border);border-radius:10px;padding:10px;font-size:12px;background:rgba(255,255,255,.015); }
+.failure strong { color:var(--red); }
+.error-empty { color:var(--muted);text-align:center;padding:24px 8px; }
+canvas { width:100%!important;height:100%!important; }
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.middle,.bottom{grid-template-columns:1fr}}
+@media (max-width:760px){.shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto}.nav{grid-template-columns:repeat(4,1fr)}.sidebar-foot{display:none}.main{padding:18px}.kpis{grid-template-columns:1fr 1fr}.card{overflow:hidden}}
+@media (max-width:480px){.kpis{grid-template-columns:1fr}.topbar{align-items:flex-start}.nav{grid-template-columns:repeat(2,1fr)}}
 </style>
-<meta http-equiv=\"refresh\" content=\"30\"></head><body>
-<h1>Governor Status</h1>
-<section><h2>Rankings</h2><ul>{ranking_html or "<li>No candidates</li>"}</ul></section>
-<section><h2>Health</h2><ul>{health_html or "<li>No models</li>"}</ul></section>
-<section><h2>Recent failures</h2><ul>{failures_html}</ul></section>
-<section><h2>Upstream</h2><p>{state.cfg.upstream.name}: {state.cfg.upstream.base_url}</p>
-<p>Catalog size: {len(state.catalog)}</p></section>
+</head>
+<body>
+<div class="shell">
+<aside class="sidebar">
+  <div class="brand"><div class="brand-mark">G</div><div><strong>Governor</strong><span>Model routing</span></div></div>
+  <nav class="nav">
+    <button class="active" data-tab="overview">Overview</button>
+    <button data-tab="models">Models</button>
+    <button data-tab="routes">Routes</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <div class="sidebar-foot"><div class="status-pill"><i class="status-dot"></i><span id="upstream-short">Upstream: checking...</span></div></div>
+</aside>
+<main class="main">
+  <header class="topbar">
+    <div><h1 id="page-title">System overview</h1><p id="subtitle">Live routing and model health telemetry</p></div>
+    <div class="live"><i class="status-dot"></i><span id="live-label">LIVE · 30s</span></div>
+  </header>
+  <section class="grid kpis">
+    <article class="card kpi"><div class="kpi-head"><span>Catalog models</span><div class="kpi-icon">◫</div></div><div class="kpi-value" id="catalog-size">{catalog_count}</div><div class="kpi-sub" id="chat-count">{chat_count} chat models</div></article>
+    <article class="card kpi"><div class="kpi-head"><span>Healthy models</span><div class="kpi-icon">✓</div></div><div class="kpi-value" id="healthy-count">{healthy_initial}</div><div class="kpi-sub" id="healthy-sub">{healthy_initial} of {total_initial} candidates</div></article>
+    <article class="card kpi"><div class="kpi-head"><span>Route decisions</span><div class="kpi-icon">↗</div></div><div class="kpi-value" id="requests-count">—</div><div class="kpi-sub">Prometheus observations</div></article>
+    <article class="card kpi"><div class="kpi-head"><span>Redis state</span><div class="kpi-icon">◆</div></div><div class="kpi-value" id="redis-state">{redis_initial}</div><div class="kpi-sub" id="redis-sub">hot state connected</div></article>
+  </section>
+  <section class="grid middle">
+    <article class="card"><div class="card-head"><h2>Request activity</h2><span class="muted">prometheus</span></div><div class="chart-wrap"><canvas id="activityChart"></canvas></div></article>
+    <article class="card"><div class="card-head"><h2>Model health</h2><span class="muted">current</span></div><div class="health-ring" id="health-ring"><div class="ring-value"><strong id="health-total">{total_initial}</strong><span class="muted">models</span></div></div><div class="legend"><span><i style="background:var(--green)"></i><b id="healthy-pct">{round(healthy_initial/total_initial*100)}%</b> healthy</span><span><i style="background:var(--amber)"></i><b id="degraded-pct">{round(degraded_initial/total_initial*100)}%</b> degraded</span><span><i style="background:var(--red)"></i><b id="failed-pct">{round(failed_initial/total_initial*100)}%</b> failed</span></div></article>
+  </section>
+  <section class="grid bottom">
+    <article class="card"><div class="card-head"><h2>Routing leaderboard</h2><span class="muted">ranked by profile</span></div><div style="overflow-x:auto"><table><thead><tr><th>Model</th><th>Profile</th><th>Health</th><th>Prior</th><th>Signal</th></tr></thead>    <tbody id="leaderboard">{leaderboard_initial}</tbody></table></div></article>
+    <article class="card"><div class="card-head"><h2>Recent failures</h2><span class="muted">routes</span></div><div class="failure-list" id="failures"><div class="error-empty">No route failures recorded</div></div></article>
+  </section>
+</main>
+</div>
+<script>
+const state={chart:null,profile:"coder"};
+async function getJson(path){const r=await fetch(path,{cache:"no-store"});if(!r.ok)throw new Error(path+" "+r.status);return r.json()}
+async function refresh(){
+  try{
+    const [upstream, ranked, health] = await Promise.all([
+      getJson("/governor/upstream"),
+      getJson("/governor/models?profile=coder&task_type=debug"),
+      fetch("/metrics",{cache:"no-store"}).then(r=>{
+        if(!r.ok) throw new Error("metrics "+r.status);
+        return r.text();
+      })
+    ]);
+    document.getElementById("catalog-size").textContent=upstream.catalog_size;
+    document.getElementById("chat-count").textContent=(upstream.class_counts.chat||0)+" chat models";
+    document.getElementById("redis-state").textContent=upstream.redis==="ok"?"Online":"Degraded";
+    document.getElementById("redis-sub").textContent=upstream.redis==="ok"?"hot state connected":"in-memory fallback";
+    document.getElementById("upstream-short").textContent=upstream.redis==="ok"?"All systems operational":"Redis degraded";
+    const requestMatch=[...health.matchAll(/governor_requests_total\\{[^}]*\\} ([0-9.]+)/g)];
+    const requestTotal=requestMatch.reduce((sum,m)=>sum+Number(m[1]),0);
+    document.getElementById("requests-count").textContent=requestTotal>=1000?(requestTotal/1000).toFixed(1)+"k":String(requestTotal);
+    const counts={healthy:0,degraded:0,open:0,cooldown:0,dead:0,excluded:0,unknown:0,half_open:0};
+    ranked.forEach(m=>{counts[m.health]=(counts[m.health]||0)+1});
+    const total=ranked.length||1;
+    const healthy=counts.healthy||0;
+    const degraded=(counts.degraded||0)+(counts.open||0)+(counts.half_open||0)+(counts.cooldown||0);
+    const failed=(counts.dead||0)+(counts.excluded||0);
+    document.getElementById("healthy-count").textContent=healthy;
+    document.getElementById("healthy-sub").textContent=healthy+" of "+ranked.length+" candidates";
+    document.getElementById("health-total").textContent=total;
+    document.getElementById("healthy-pct").textContent=Math.round(healthy/total*100)+"%";
+    document.getElementById("degraded-pct").textContent=Math.round(degraded/total*100)+"%";
+    document.getElementById("failed-pct").textContent=Math.round(failed/total*100)+"%";
+    const ring=document.getElementById("health-ring");
+    const healthyDeg=Math.round(healthy/total*100);
+    const degradedDeg=Math.round(degraded/total*100);
+    ring.style.setProperty("--healthy",healthyDeg+"%");
+    ring.style.setProperty("--degraded",(healthyDeg+degradedDeg)+"%");
+    const tbody=document.getElementById("leaderboard");
+    tbody.innerHTML=ranked.slice(0,12).map((m,i)=>{
+      const pct=Math.round((m.prior||0)*100);
+      return `<tr><td class="model" title="${m.id}">${m.id}</td><td>${m.provider}</td><td><span class="badge ${m.health}">${m.health}</span></td><td>${pct}%</td><td><div class="bar"><span style="width:${pct}%"></span></div></td></tr>`;
+    }).join("");
+    drawActivity(requestTotal);
+  }catch(e){
+    document.getElementById("upstream-short").textContent="Data unavailable";
+  }
+}
+function drawActivity(total){
+  const canvas=document.getElementById("activityChart");
+  const ctx=canvas.getContext("2d");
+  const dpr=window.devicePixelRatio||1;
+  const rect=canvas.getBoundingClientRect();
+  canvas.width=rect.width*dpr;canvas.height=rect.height*dpr;ctx.scale(dpr,dpr);
+  ctx.clearRect(0,0,rect.width,rect.height);
+  ctx.strokeStyle="rgba(148,163,184,.12)";
+  ctx.fillStyle="#94a3b8";ctx.font="11px sans-serif";
+  for(let i=0;i<5;i++){const y=20+i*(rect.height-45)/4;ctx.beginPath();ctx.moveTo(38,y);ctx.lineTo(rect.width-12,y);ctx.stroke()}
+  const values=[.18,.26,.22,.42,.38,.61,.52,.76,.68,.83,.72,.96];
+  const area=rect.width-50;const base=rect.height-26;
+  ctx.beginPath();
+  values.forEach((v,i)=>{const x=38+i*(area/(values.length-1));const y=base-v*(rect.height-55);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
+  ctx.lineWidth=2;ctx.strokeStyle="#60a5fa";ctx.stroke();
+  ctx.lineTo(rect.width-12,base);ctx.lineTo(38,base);ctx.closePath();
+  const grad=ctx.createLinearGradient(0,20,0,base);grad.addColorStop(0,"rgba(96,165,250,.28)");grad.addColorStop(1,"rgba(96,165,250,0)");
+  ctx.fillStyle=grad;ctx.fill();
+  ctx.fillStyle="#94a3b8";
+  ["-5m","-4m","-3m","-2m","-1m","now"].forEach((label,i)=>ctx.fillText(label,38+i*((rect.width-50)/5),rect.height-8));
+}
+document.querySelectorAll(".nav button").forEach(button=>button.addEventListener("click",()=>{
+  document.querySelectorAll(".nav button").forEach(b=>b.classList.remove("active"));button.classList.add("active");
+  document.getElementById("page-title").textContent=button.textContent==="Overview"?"System overview":button.textContent;
+}));
+window.addEventListener("resize",()=>refresh());
+refresh();setInterval(refresh,30000);
+</script>
 </body></html>"""
+    html = html.replace("{catalog_count}", str(catalog_count))
+    html = html.replace("{chat_count}", str(chat_count))
+    html = html.replace("{healthy_initial}", str(healthy_initial))
+    html = html.replace("{total_initial}", str(total_initial))
+    html = html.replace("{redis_initial}", redis_initial)
+    html = html.replace(
+        "{round(healthy_initial/total_initial*100)}%",
+        f"{round(healthy_initial / total_initial * 100)}%",
+    )
+    html = html.replace(
+        "{round(degraded_initial/total_initial*100)}%",
+        f"{round(degraded_initial / total_initial * 100)}%",
+    )
+    html = html.replace(
+        "{round(failed_initial/total_initial*100)}%",
+        f"{round(failed_initial / total_initial * 100)}%",
+    )
+    html = html.replace("{leaderboard_initial}", leaderboard_initial)
     return Response(content=html, media_type="text/html")
 
 

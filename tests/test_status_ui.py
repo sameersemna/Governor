@@ -1,0 +1,44 @@
+"""Dashboard UI structure and live-data assertions."""
+
+from __future__ import annotations
+
+import httpx
+from asgi_lifespan import LifespanManager
+
+from governor.config import GovernorConfig, Secrets
+from governor.main import create_app
+from tests.fakes.fake_upstream import FakeUpstream
+
+
+async def test_status_ui_has_operations_dashboard_sections(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.get("/governor/ui")
+
+    assert response.status_code == 200
+    html = response.text
+    assert "System overview" in html
+    assert "Request activity" in html
+    assert "Model health" in html
+    assert "Routing leaderboard" in html
+    assert "/governor/upstream" in html
+    assert "/governor/models" in html
+    assert html.count('<html lang="en">') == 1
+    assert html.count("<head>") == 1
+    assert 'id="activityChart"' in html
+    assert 'fetch("/metrics"' in html
+    assert "setInterval(refresh,30000)" in html
