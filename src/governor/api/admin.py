@@ -490,6 +490,48 @@ body {
 .request-toolbar { display:flex;gap:8px;align-items:center;flex-wrap:wrap; }
 .request-toolbar .search { flex:1 1 260px; }
 .data-freshness { color:var(--muted);font-size:11px; }
+.chat-layout { display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:14px;min-height:calc(100vh - 190px); }
+.chat-panel,.chat-meta { min-height:0; }
+.chat-panel { display:flex;flex-direction:column;overflow:hidden;height:calc(100vh - 190px); }
+.chat-messages { flex:1;overflow-y:auto;padding:4px 2px 18px;display:grid;align-content:start;gap:12px; }
+.chat-message {
+  max-width:min(820px,86%);border:1px solid var(--border);border-radius:12px;
+  padding:12px 14px;background:rgba(255,255,255,.018);white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.chat-message.user { justify-self:end;background:rgba(96,165,250,.10);border-color:rgba(96,165,250,.22); }
+.chat-message.assistant { justify-self:start; }
+.chat-message.error { border-color:rgba(251,113,133,.28);background:rgba(251,113,133,.07);color:#fecdd3; }
+.chat-message-meta { display:flex;gap:8px;align-items:center;margin-bottom:7px;color:var(--muted);font-size:11px; }
+.chat-message-meta strong { color:var(--text); }
+.chat-composer { border-top:1px solid var(--border);padding-top:12px;display:grid;gap:10px; }
+.chat-toolbar { display:flex;align-items:center;justify-content:space-between;gap:10px; }
+.profile-picker { display:flex;gap:6px;flex-wrap:wrap; }
+.profile-button {
+  border:1px solid var(--border);border-radius:999px;padding:7px 10px;
+  background:rgba(148,163,184,.05);color:var(--muted);font:inherit;cursor:pointer;
+}
+.profile-button.active { color:var(--text);border-color:rgba(96,165,250,.42);background:rgba(96,165,250,.12); }
+.stream-control { display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px; }
+.stream-control input { accent-color:var(--blue); }
+.chat-input-row { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end; }
+.chat-textarea {
+  min-height:74px;resize:vertical;border:1px solid var(--border);border-radius:10px;
+  background:#0d1423;color:var(--text);padding:11px 12px;font:14px/1.5 inherit;
+}
+.chat-textarea::placeholder { color:var(--muted); }
+.send-button {
+  min-width:88px;height:74px;border:0;border-radius:10px;background:linear-gradient(135deg,#60a5fa,#7c3aed);
+  color:white;font:700 13px inherit;cursor:pointer;
+}
+.send-button:disabled { opacity:.55;cursor:not-allowed; }
+.chat-meta { height:max-content; }
+.chat-meta-card { display:grid;gap:10px; }
+.chat-meta-row { border-bottom:1px solid rgba(148,163,184,.08);padding-bottom:9px; }
+.chat-meta-row:last-child { border:0;padding:0; }
+.chat-meta-row span { display:block;color:var(--muted);font-size:11px;margin-bottom:3px; }
+.chat-meta-row strong { display:block;font-size:12px;overflow-wrap:anywhere; }
+.chat-empty { margin:auto;max-width:440px;text-align:center;color:var(--muted);padding:40px 16px; }
+.chat-empty strong { display:block;color:var(--text);font-size:16px;margin-bottom:6px; }
 .empty-state { color:var(--muted);text-align:center;padding:48px 16px; }
 .hidden { display:none !important; }
 .live {
@@ -548,8 +590,8 @@ td { padding:10px 8px;border-bottom:1px solid rgba(148,163,184,.08); }
 .error-empty { color:var(--muted);text-align:center;padding:24px 8px; }
 canvas { width:100%!important;height:100%!important; }
 @media (max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.middle,.bottom{grid-template-columns:1fr}.config-grid{grid-template-columns:1fr}.profile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:760px){.shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto;display:block}.nav{display:grid;grid-template-columns:repeat(3,1fr);max-height:none;overflow:visible;padding-bottom:0}.nav-label{display:none}.sidebar-foot{display:none}.main{padding:18px}.kpis{grid-template-columns:1fr 1fr}.card{overflow:hidden}.toolbar{align-items:flex-start}.toolbar-actions{flex-wrap:wrap}.profile-grid{grid-template-columns:1fr}.metric-grid{grid-template-columns:1fr}.topbar{gap:12px}.time-window{display:none}}
-@media (max-width:480px){.kpis{grid-template-columns:1fr}.topbar{align-items:flex-start}.nav{grid-template-columns:repeat(2,1fr)}.toolbar{flex-direction:column}.search{width:100%}.detail-grid{grid-template-columns:1fr}.detail-drawer{width:100vw}.live{display:none}}
+@media (max-width:760px){.shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto;display:block}.nav{display:grid;grid-template-columns:repeat(3,1fr);max-height:none;overflow:visible;padding-bottom:0}.nav-label{display:none}.sidebar-foot{display:none}.main{padding:18px}.kpis{grid-template-columns:1fr 1fr}.card{overflow:hidden}.toolbar{align-items:flex-start}.toolbar-actions{flex-wrap:wrap}.profile-grid{grid-template-columns:1fr}.metric-grid{grid-template-columns:1fr}.chat-layout{grid-template-columns:1fr}.chat-meta{order:-1}.chat-panel{height:calc(100vh - 280px)}.topbar{gap:12px}.time-window{display:none}}
+@media (max-width:480px){.kpis{grid-template-columns:1fr}.topbar{align-items:flex-start}.nav{grid-template-columns:repeat(2,1fr)}.toolbar{flex-direction:column}.search{width:100%}.detail-grid{grid-template-columns:1fr}.detail-drawer{width:100vw}.live{display:none}.chat-layout{min-height:0}.chat-meta{display:none}.chat-panel{height:calc(100vh - 240px)}.chat-input-row{grid-template-columns:minmax(0,1fr) 74px}.send-button{min-width:74px}}
 </style>
 </head>
 <body>
@@ -562,6 +604,7 @@ canvas { width:100%!important;height:100%!important; }
     <button data-tab="models"><span class="nav-icon">◫</span>Models</button>
     <button data-tab="routes"><span class="nav-icon">↗</span>Routes</button>
     <button data-tab="requests"><span class="nav-icon">≡</span>Requests</button>
+    <button data-tab="chat"><span class="nav-icon">✦</span>Chat</button>
     <div class="nav-label">Manage</div>
     <button data-tab="metrics"><span class="nav-icon">⌁</span>Metrics</button>
     <button data-tab="settings"><span class="nav-icon">⚙</span>Settings</button>
@@ -667,6 +710,39 @@ canvas { width:100%!important;height:100%!important; }
       </table></div>
     </article>
   </section>
+  <section id="view-chat" class="view" aria-label="Chat test console" aria-hidden="true" inert>
+    <div class="chat-layout">
+      <article class="card chat-panel">
+        <div class="chat-messages" id="chat-messages" aria-live="polite" aria-label="Chat transcript">
+          <div class="chat-empty" id="chat-empty"><strong>Test a Governor profile</strong>Choose coder, coder-high, or vision and send a prompt.</div>
+        </div>
+        <div class="chat-composer">
+          <div class="chat-toolbar">
+            <div class="profile-picker" id="chat-profile" aria-label="Governor profile">
+              <button class="profile-button active" type="button" data-profile="coder">coder</button>
+              <button class="profile-button" type="button" data-profile="coder-high">coder-high</button>
+              <button class="profile-button" type="button" data-profile="vision">vision</button>
+            </div>
+            <label class="stream-control"><input id="chat-stream-toggle" type="checkbox" checked> Stream</label>
+          </div>
+          <div class="chat-input-row">
+            <textarea class="chat-textarea" id="chat-prompt" rows="2" placeholder="Message a Governor profile..." aria-label="Chat prompt"></textarea>
+            <button class="send-button" id="chat-send" type="button">Send</button>
+          </div>
+        </div>
+      </article>
+      <aside class="card chat-meta" aria-label="Current upstream response metadata">
+        <div class="card-head"><h2>Response route</h2><span class="muted" id="chat-status">Ready</span></div>
+        <div class="chat-meta-card">
+          <div class="chat-meta-row"><span>Governor profile</span><strong id="chat-profile-value">coder</strong></div>
+          <div class="chat-meta-row"><span>Upstream 9Router model</span><strong id="chat-upstream-model">Waiting</strong></div>
+          <div class="chat-meta-row"><span>Route ID</span><strong id="chat-route-id">Waiting</strong></div>
+          <div class="chat-meta-row"><span>Fallbacks</span><strong id="chat-fallbacks">—</strong></div>
+          <div class="chat-meta-row"><span>Reason</span><strong id="chat-reason">—</strong></div>
+        </div>
+      </aside>
+    </div>
+  </section>
   <section id="view-settings" class="view" aria-label="Governor settings" aria-hidden="true" inert>
     <div class="toolbar">
       <span class="muted">Read-only runtime configuration</span>
@@ -759,6 +835,7 @@ const tabMeta={
   routes:{title:"Route decisions",subtitle:"Recent in-process routing decisions and upstream legs"},
   requests:{title:"Request logs",subtitle:"In-process request records and route outcomes"},
   metrics:{title:"Prometheus metrics",subtitle:"Traffic, fallbacks, health and scrape freshness"},
+  chat:{title:"Chat test console",subtitle:"Send prompts to coder, coder-high, and vision profiles"},
   settings:{title:"Runtime settings",subtitle:"Non-secret configuration loaded by Governor"}
 };
 let modelRows=[];
@@ -987,6 +1064,111 @@ async function renderMetrics(){
     document.getElementById("metric-table").innerHTML='<tr><td colspan="4" class="empty-state">Metrics unavailable</td></tr>';
   }
 }
+let chatProfile="coder";
+let chatHistory=[];
+let chatSending=false;
+function chatAppend(role,text,error=false){
+  const empty=document.getElementById("chat-empty");
+  if(empty)empty.remove();
+  const messages=document.getElementById("chat-messages");
+  const item=document.createElement("article");
+  item.className="chat-message "+role+(error?" error":"");
+  const meta=document.createElement("div");
+  meta.className="chat-message-meta";
+  const label=document.createElement("strong");
+  label.textContent=role==="user"?"You":"Governor";
+  const profile=document.createElement("span");
+  profile.textContent=role==="assistant"?chatProfile:"";
+  meta.append(label,profile);
+  item.append(meta);
+  const content=document.createElement("div");
+  content.className="chat-message-content";
+  content.textContent=text;
+  item.append(content);
+  messages.append(item);
+  messages.scrollTop=messages.scrollHeight;
+  return content;
+}
+function chatSetMetadata(response){
+  document.getElementById("chat-upstream-model").textContent=response.headers.get("x-governor-model")||"Unavailable";
+  document.getElementById("chat-route-id").textContent=response.headers.get("x-governor-route-id")||"Unavailable";
+  document.getElementById("chat-fallbacks").textContent=response.headers.get("x-governor-fallbacks")||"0";
+  document.getElementById("chat-reason").textContent=response.headers.get("x-governor-reason")||"—";
+  document.getElementById("chat-status").textContent=response.ok?"Received":"Error";
+}
+async function chatSend(){
+  if(chatSending)return;
+  const prompt=document.getElementById("chat-prompt");
+  const text=prompt.value.trim();
+  if(!text)return;
+  chatSending=true;
+  const send=document.getElementById("chat-send");
+  send.disabled=true;
+  send.textContent="Sending";
+  chatAppend("user",text);
+  chatHistory.push({role:"user",content:text});
+  prompt.value="";
+  const stream=document.getElementById("chat-stream-toggle").checked;
+  document.getElementById("chat-status").textContent="Routing...";
+  document.getElementById("chat-upstream-model").textContent="Resolving";
+  document.getElementById("chat-route-id").textContent="Resolving";
+  try{
+    const response=await fetch("/v1/chat/completions",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({model:chatProfile,messages:chatHistory,stream,max_tokens:512})
+    });
+    chatSetMetadata(response);
+    if(!response.ok){
+      const payload=await response.json().catch(()=>({error:{message:"Request failed"}}));
+      const message=payload.error?.message||"Governor returned "+response.status;
+      chatAppend("assistant",message,true);
+      chatSending=false;
+      send.disabled=false;
+      send.textContent="Send";
+      return;
+    }
+    if(!stream){
+      const payload=await response.json();
+      const message=payload.choices?.[0]?.message?.content??payload.choices?.[0]?.text??"[No text content]";
+      chatAppend("assistant",message);
+      chatHistory.push({role:"assistant",content:message});
+    }else{
+      const item=chatAppend("assistant","");
+      const reader=response.body?.getReader();
+      if(!reader){throw new Error("Streaming is unavailable");}
+      const decoder=new TextDecoder();
+      let buffer="";
+      let streamed="";
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        buffer+=decoder.decode(value,{stream:true});
+        const parts=buffer.split(String.fromCharCode(10,10));
+        buffer=parts.pop()||"";
+        for(const part of parts){
+          for(const line of part.split(String.fromCharCode(10))){
+            if(!line.startsWith("data: "))continue;
+            const data=line.slice(6).trim();
+            if(!data||data==="[DONE]")continue;
+            try{
+              const chunk=JSON.parse(data);
+              const delta=chunk.choices?.[0]?.delta?.content;
+              if(delta){streamed+=delta;item.textContent=streamed;}
+            }catch(e){}
+          }
+        }
+      }
+      chatHistory.push({role:"assistant",content:streamed||"[No streamed text]"});
+    }
+  }catch(e){
+    chatAppend("assistant","Chat request failed: "+(e instanceof Error?e.message:String(e)),true);
+  }finally{
+    chatSending=false;
+    send.disabled=false;
+    send.textContent="Send";
+  }
+}
 function activateTab(tab){
   if(!tabMeta[tab])tab="overview";
   document.querySelectorAll(".nav button").forEach(button=>{
@@ -1009,6 +1191,9 @@ function activateTab(tab){
   if(tab==="routes")renderRoutes();
   if(tab==="requests")renderRoutes();
   if(tab==="metrics")renderMetrics();
+  if(tab==="chat"){
+    document.getElementById("chat-profile-value").textContent=chatProfile;
+  }
   if(tab==="settings")renderConfig();
 }
 document.querySelectorAll(".nav button").forEach(button=>button.addEventListener("click",()=>activateTab(button.dataset.tab)));
@@ -1042,6 +1227,19 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape")closeDrawers
 document.getElementById("refresh-routes").addEventListener("click",renderRoutes);
 document.getElementById("refresh-config").addEventListener("click",renderConfig);
 document.getElementById("refresh-metrics").addEventListener("click",renderMetrics);
+document.querySelectorAll("[data-profile]").forEach(button=>button.addEventListener("click",()=>{
+  document.querySelectorAll("[data-profile]").forEach(item=>item.classList.remove("active"));
+  button.classList.add("active");
+  chatProfile=button.dataset.profile||"coder";
+  document.getElementById("chat-profile-value").textContent=chatProfile;
+}));
+document.getElementById("chat-send").addEventListener("click",chatSend);
+document.getElementById("chat-prompt").addEventListener("keydown",event=>{
+  if(event.key==="Enter"&&!event.shiftKey){
+    event.preventDefault();
+    chatSend();
+  }
+});
 document.getElementById("refresh-page").addEventListener("click",()=>{
   refresh();
   const tab=location.hash.slice(1)||"overview";

@@ -42,7 +42,18 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'id="view-routes"' in html
     assert 'id="view-requests"' in html
     assert 'id="view-metrics"' in html
+    assert 'id="view-chat"' in html
     assert 'id="view-settings"' in html
+    assert 'id="chat-profile"' in html
+    assert 'id="chat-prompt"' in html
+    assert 'id="chat-send"' in html
+    assert 'id="chat-messages"' in html
+    assert 'id="chat-upstream-model"' in html
+    assert 'id="chat-route-id"' in html
+    assert 'id="chat-stream-toggle"' in html
+    assert "x-governor-model" in html
+    assert "x-governor-route-id" in html
+    assert 'fetch("/v1/chat/completions"' in html
     assert 'id="detail-drawer"' in html
     assert 'id="route-drawer"' in html
     assert 'id="view-overview" class="view active"' in html
@@ -51,6 +62,7 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'aria-hidden="true" inert' in html
     assert 'data-tab="requests"' in html
     assert 'data-tab="metrics"' in html
+    assert 'data-tab="chat"' in html
     assert "activateTab" in html
     assert "location.hash" in html
     assert html.count('<html lang="en">') == 1
@@ -58,4 +70,5 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'id="activityChart"' in html
     assert 'fetch("/metrics"' in html
     assert "String.fromCharCode(10)" in html
+    assert "String.fromCharCode(10,10)" in html
     assert "setInterval(refresh,30000)" in html

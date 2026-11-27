@@ -48,6 +48,6 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | POST | `/governor/probe/{id}` | Run liveness (+capability with `?full=1`) now |
 | GET | `/governor/routes/{route_id}` | All legs of a request (forensics) |
 | GET | `/governor/upstream` | Upstream status, catalog size/time, class counts |
-| GET | `/governor/ui` | Live operations dashboard: overview, model inventory/detail, routes, requests, Prometheus metrics, and settings |
+| GET | `/governor/ui` | Live operations dashboard: overview, model inventory/detail, routes, requests, Prometheus metrics, Chat testing, and settings |
 | GET | `/metrics` | Prometheus |
 | GET | `/healthz` | Liveness of Governor itself |
