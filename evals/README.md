@@ -39,3 +39,6 @@ grader:
 ```
 
 Runner: `governor/evals/runner.py` (task P3-T1). CLI: `uv run governor-eval --profile coder --models ps/laguna-s-2.1`.
+
+P3-T1 also supports local grading from an answer file:
+`uv run governor-eval --profile coder --answer-file /tmp/answer.txt`.

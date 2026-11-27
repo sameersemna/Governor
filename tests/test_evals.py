@@ -1,0 +1,137 @@
+"""P3-T1 eval loader, grader, sandbox, and CLI tests."""
+
+from __future__ import annotations
+
+import pytest
+
+from governor.evals.runner import (
+    EvalTask,
+    calculate_suite_hash,
+    grade_contains,
+    grade_regex,
+    grade_tool_call,
+    load_tasks,
+    run_pytest_grader,
+)
+
+
+def test_load_tasks_loads_real_suite() -> None:
+    tasks = load_tasks()
+
+    assert len(tasks) == 6
+    assert {task.profile for task in tasks} >= {"coder", "coder-high", "vision"}
+    assert {task.grader["kind"] for task in tasks} >= {
+        "pytest",
+        "contains",
+        "regex",
+        "tool_call",
+    }
+
+
+def test_suite_hash_is_stable_and_changes_with_content() -> None:
+    task = EvalTask(
+        id="hash-test",
+        profile="coder",
+        task_type="debug",
+        prompt="hello",
+        image=None,
+        tools=[],
+        grader={"kind": "contains", "must_contain": ["hello"]},
+    )
+
+    first = calculate_suite_hash([task])
+    second = calculate_suite_hash([task])
+    changed = calculate_suite_hash(
+        [
+            EvalTask(
+                id=task.id,
+                profile=task.profile,
+                task_type=task.task_type,
+                prompt="changed",
+                image=None,
+                tools=[],
+                grader=task.grader,
+            )
+        ]
+    )
+
+    assert first == second
+    assert first != changed
+    assert len(first) == 64
+
+
+@pytest.mark.parametrize(
+    ("answer", "required", "passed"),
+    [
+        ("Sign in Email Password Continue", ["Sign in", "Email"], True),
+        ("Sign in Email", ["Password"], False),
+    ],
+)
+def test_contains_grader(answer: str, required: list[str], passed: bool) -> None:
+    assert grade_contains(answer, required) is passed
+
+
+@pytest.mark.parametrize(
+    ("answer", "patterns", "passed"),
+    [
+        ("42", [r"^\s*42\s*\.?\s*$"], True),
+        ("The answer is 42", [r"^\\s*42\\s*$"], False),
+    ],
+)
+def test_regex_grader(answer: str, patterns: list[str], passed: bool) -> None:
+    assert grade_regex(answer, patterns) is passed
+
+
+def test_tool_call_grader_parses_arguments_and_matches() -> None:
+    call = (
+        '{"type":"tool_call","function":{"name":"read_file",'
+        '"arguments":{"path":"src/app/config.py"}}}'
+    )
+
+    assert grade_tool_call(
+        call,
+        "read_file",
+        {"path": "src/app/config.py"},
+    )
+
+
+def test_pytest_grader_runs_solution_in_temp_sandbox() -> None:
+    result = run_pytest_grader(
+        answer="```python\ndef add(a, b):\n    return a + b\n```",
+        tests="from solution import add\ndef test_add(): assert add(1, 2) == 3",
+        timeout_s=10,
+    )
+
+    assert result.passed is True
+    assert result.score == 1.0
+
+
+def test_pytest_grader_rejects_missing_answer() -> None:
+    result = run_pytest_grader(
+        answer="no code block",
+        tests="def test_ok(): assert True",
+        timeout_s=10,
+    )
+
+    assert result.passed is False
+    assert result.score == 0.0
+
+
+def test_pytest_grader_sandbox_blocks_network() -> None:
+    result = run_pytest_grader(
+        answer="```python\nimport socket\n\ndef blocked():\n"
+        "    socket.create_connection(('127.0.0.1', 1), timeout=0.1)\n```",
+        tests=(
+            "from solution import blocked\n"
+            "def test_network_blocked():\n"
+            "    try:\n"
+            "        blocked()\n"
+            "    except OSError:\n"
+            "        assert True\n"
+            "    else:\n"
+            "        assert False\n"
+        ),
+        timeout_s=10,
+    )
+
+    assert result.passed is True

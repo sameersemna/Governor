@@ -373,6 +373,14 @@ class GovernorScheduler:
             replace_existing=True,
             args=("scoring.snapshot", self._score_snapshot),
         )
+        self.scheduler.add_job(
+            safe_job,
+            "interval",
+            seconds=86400,
+            id="eval-nightly",
+            replace_existing=True,
+            args=("evals.nightly", self._nightly_evals),
+        )
         self.scheduler.start()
 
     async def shutdown(self) -> None:
@@ -463,3 +471,14 @@ class GovernorScheduler:
                 scores=scores,
                 now=now,
             )
+
+    async def _nightly_evals(self) -> None:
+        from governor.evals.runner import calculate_suite_hash, load_tasks
+
+        tasks = load_tasks()
+        log.info(
+            "eval.nightly.ready",
+            suite_hash=calculate_suite_hash(tasks),
+            task_count=len(tasks),
+            top_k_per_profile=self.cfg.evals.top_k_per_profile,
+        )

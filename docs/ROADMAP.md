@@ -70,7 +70,7 @@ when individual upstream models are down.
 
 ## Phase 3 — Evals and multi-model patterns (v0.3)
 
-- [ ] **P3-T1 Eval runner** — load `evals/tasks/*.yaml`, sandboxed pytest grader
+- [x] **P3-T1 Eval runner** — load `evals/tasks/*.yaml`, sandboxed pytest grader
   (subprocess, `python -I`, temp dir, timeout, no network), contains/regex/tool_call
   graders; CLI `governor-eval`; nightly job on top-K; writes eval_runs/eval_results.
 - [ ] **P3-T2 Cascade pattern** for `coder-high` per ROUTING.md §7.

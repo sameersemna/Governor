@@ -1,0 +1,273 @@
+"""P3-T1 eval task loader and sandboxed grader runner."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+TASKS_DIR = ROOT / "evals" / "tasks"
+
+
+@dataclass(frozen=True)
+class EvalTask:
+    id: str
+    profile: str
+    task_type: str
+    prompt: str
+    image: str | None
+    tools: list[dict[str, Any]]
+    grader: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class EvalResult:
+    task_id: str
+    passed: bool
+    score: float
+    detail: str
+
+
+def load_tasks(
+    *,
+    profile: str | None = None,
+    task_dir: Path = TASKS_DIR,
+) -> list[EvalTask]:
+    tasks: list[EvalTask] = []
+    for path in sorted(task_dir.glob("*.yaml")):
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if not isinstance(raw, dict):
+            raise ValueError(f"Eval task must be a mapping: {path}")
+        task_profile = str(raw.get("profile", ""))
+        if profile is not None and task_profile != profile:
+            continue
+        task = EvalTask(
+            id=str(raw.get("id", path.stem)),
+            profile=task_profile,
+            task_type=str(raw.get("task_type", "chat")),
+            prompt=str(raw.get("prompt", "")),
+            image=str(raw["image"]) if raw.get("image") else None,
+            tools=[tool for tool in raw.get("tools", []) if isinstance(tool, dict)],
+            grader={str(key): value for key, value in raw.get("grader", {}).items()}
+            if isinstance(raw.get("grader"), dict)
+            else {},
+        )
+        tasks.append(task)
+    return tasks
+
+
+def calculate_suite_hash(tasks: list[EvalTask]) -> str:
+    payload = [
+        {
+            "id": task.id,
+            "profile": task.profile,
+            "task_type": task.task_type,
+            "prompt": task.prompt,
+            "image": task.image,
+            "tools": task.tools,
+            "grader": task.grader,
+        }
+        for task in tasks
+    ]
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def grade_contains(answer: str, required: list[str]) -> bool:
+    lowered = answer.lower()
+    return all(item.lower() in lowered for item in required)
+
+
+def grade_regex(answer: str, patterns: list[str]) -> bool:
+    return all(re.search(pattern, answer, re.DOTALL) is not None for pattern in patterns)
+
+
+def grade_tool_call(answer: str, expect_function: str, expect_args: dict[str, Any]) -> bool:
+    stripped = answer.strip()
+    if stripped.startswith("```"):
+        stripped = "\n".join(
+            line for line in stripped.splitlines() if not line.lstrip().startswith("```")
+        )
+    try:
+        call = json.loads(stripped)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", stripped, re.DOTALL)
+        if match is None:
+            return False
+        try:
+            call = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return False
+    if not isinstance(call, dict):
+        return False
+    function = call.get("function")
+    if not isinstance(function, dict):
+        return False
+    if function.get("name") != expect_function:
+        return False
+    arguments = function.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            return False
+    return arguments == expect_args
+
+
+def _extract_python(answer: str) -> str | None:
+    match = re.search(r"```(?:python)?\s*\n(.*?)```", answer, re.DOTALL | re.IGNORECASE)
+    if match is not None:
+        return match.group(1).strip()
+    if answer.strip().startswith("def ") or answer.strip().startswith("class "):
+        return answer.strip()
+    return None
+
+
+def run_pytest_grader(answer: str, tests: str, timeout_s: float) -> EvalResult:
+    solution = _extract_python(answer)
+    if solution is None:
+        return EvalResult(
+            task_id="",
+            passed=False,
+            score=0.0,
+            detail="No Python code block found",
+        )
+
+    with tempfile.TemporaryDirectory(prefix="governor-eval-") as temp_dir:
+        temp = Path(temp_dir)
+        (temp / "solution.py").write_text(solution, encoding="utf-8")
+        (temp / "test_solution.py").write_text(tests, encoding="utf-8")
+        network_guard = (
+            "import socket\n\n"
+            "def _network_disabled(*args, **kwargs):\n"
+            "    raise OSError('network disabled')\n\n"
+            "socket.create_connection = _network_disabled\n"
+            "socket.socket.connect = _network_disabled\n"
+        )
+        (temp / "conftest.py").write_text(network_guard, encoding="utf-8")
+
+        try:
+            completed = subprocess.run(
+                [sys.executable, "-I", "-m", "pytest", "-q", "test_solution.py"],
+                cwd=temp,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                env={"PATH": "/usr/bin:/bin", "PYTHONPATH": ""},
+            )
+        except subprocess.TimeoutExpired:
+            return EvalResult(
+                task_id="",
+                passed=False,
+                score=0.0,
+                detail="Sandbox timed out",
+            )
+        except OSError as exc:
+            return EvalResult(
+                task_id="",
+                passed=False,
+                score=0.0,
+                detail=f"Sandbox could not start: {type(exc).__name__}",
+            )
+
+    return EvalResult(
+        task_id="",
+        passed=completed.returncode == 0,
+        score=1.0 if completed.returncode == 0 else 0.0,
+        detail=(completed.stdout + completed.stderr)[-4000:],
+    )
+
+
+def grade_task(task: EvalTask, answer: str, timeout_s: float) -> EvalResult:
+    kind = str(task.grader.get("kind", ""))
+    if kind == "contains":
+        passed = grade_contains(
+            answer,
+            [str(item) for item in task.grader.get("must_contain", [])],
+        )
+        return EvalResult(task.id, passed, 1.0 if passed else 0.0, "")
+    if kind == "regex":
+        passed = grade_regex(
+            answer,
+            [str(item) for item in task.grader.get("patterns", [])],
+        )
+        return EvalResult(task.id, passed, 1.0 if passed else 0.0, "")
+    if kind == "tool_call":
+        passed = grade_tool_call(
+            answer,
+            str(task.grader.get("expect_function", "")),
+            task.grader.get("expect_args", {}),
+        )
+        return EvalResult(task.id, passed, 1.0 if passed else 0.0, "")
+    if kind == "pytest":
+        result = run_pytest_grader(
+            answer,
+            str(task.grader.get("tests", "")),
+            timeout_s,
+        )
+        return EvalResult(
+            task.id,
+            result.passed,
+            result.score,
+            result.detail,
+        )
+    return EvalResult(task.id, False, 0.0, f"Unknown grader kind: {kind}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="governor-eval")
+    parser.add_argument("--profile", choices=["coder", "coder-high", "vision"])
+    parser.add_argument("--models", nargs="*", default=None)
+    parser.add_argument("--timeout-s", type=float)
+    parser.add_argument("--answer-file", type=Path)
+    args = parser.parse_args()
+
+    tasks = load_tasks(profile=args.profile)
+    timeout_s = args.timeout_s or 60.0
+    answer = args.answer_file.read_text(encoding="utf-8") if args.answer_file is not None else ""
+    output: list[dict[str, Any]] = []
+    for task in tasks:
+        if answer:
+            result = grade_task(task, answer, timeout_s)
+        else:
+            result = EvalResult(
+                task_id=task.id,
+                passed=False,
+                score=0.0,
+                detail="No model execution in P3-T1; provide --answer-file for local grading",
+            )
+        output.append(
+            {
+                "task_id": result.task_id,
+                "passed": result.passed,
+                "score": result.score,
+                "detail": result.detail,
+            }
+        )
+    print(
+        json.dumps(
+            {
+                "suite_hash": calculate_suite_hash(tasks),
+                "task_count": len(tasks),
+                "profiles": sorted({task.profile for task in tasks}),
+                "models": args.models or [],
+                "timeout_s": timeout_s,
+                "results": output,
+            },
+            sort_keys=True,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

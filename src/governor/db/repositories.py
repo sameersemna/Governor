@@ -10,7 +10,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from governor.catalog import UpstreamModel
-from governor.db.models import Model, RequestLog, ScoreSnapshot, Upstream
+from governor.db.models import (
+    EvalResult,
+    EvalRun,
+    Model,
+    RequestLog,
+    ScoreSnapshot,
+    Upstream,
+)
 from governor.router.scoring import ScoreBreakdown
 from governor.telemetry import RequestLeg
 
@@ -164,6 +171,44 @@ class ScoreSnapshotRepository:
                 ]
             )
             await session.commit()
+
+
+class EvalRepository:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def write_results(
+        self,
+        *,
+        suite_hash: str,
+        results: list[tuple[str, str, str, str, bool, float, str | None]],
+    ) -> int:
+        async with self._session_factory() as session:
+            run = EvalRun(
+                suite_hash=suite_hash,
+                started_at=datetime.now(UTC),
+                note="nightly governor eval",
+            )
+            session.add(run)
+            await session.flush()
+            now = datetime.now(UTC)
+            for model_id, task_id, profile, task_type, passed, score, detail in results:
+                session.add(
+                    EvalResult(
+                        run_id=run.id,
+                        model_id=model_id,
+                        task_id=task_id,
+                        profile=profile,
+                        task_type=task_type,
+                        passed=passed,
+                        score=score,
+                        detail=detail,
+                        at=now,
+                    )
+                )
+            run.finished_at = datetime.now(UTC)
+            await session.commit()
+            return run.id
 
 
 class RequestLogRepository:
