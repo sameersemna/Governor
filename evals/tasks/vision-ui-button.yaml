@@ -1,0 +1,8 @@
+id: vision-ui-button
+profile: vision
+task_type: vision_ui
+image: assets/login_form.png
+prompt: Extract the submit button label and return it exactly.
+grader:
+  kind: contains
+  must_contain: ["Continue"]

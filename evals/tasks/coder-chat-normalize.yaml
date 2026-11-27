@@ -1,0 +1,12 @@
+id: coder-chat-normalize
+profile: coder
+task_type: chat
+prompt: |
+  Implement `normalize_name(name)` that strips surrounding whitespace and title-cases words.
+  Return one Python block only.
+grader:
+  kind: pytest
+  tests: |
+    from solution import normalize_name
+    def test_normalize():
+        assert normalize_name("  alice SMITH ") == "Alice Smith"

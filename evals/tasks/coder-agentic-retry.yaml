@@ -1,0 +1,17 @@
+id: coder-agentic-retry
+profile: coder
+task_type: agentic
+prompt: Read pyproject.toml and report the project name.
+tools:
+  - type: function
+    function:
+      name: read_file
+      parameters:
+        type: object
+        properties:
+          path: { type: string }
+        required: [path]
+grader:
+  kind: tool_call
+  expect_function: read_file
+  expect_args: { path: pyproject.toml }

@@ -1,0 +1,14 @@
+id: coder-high-codegen-state
+profile: coder-high
+task_type: code_gen
+prompt: |
+  Implement `StateMachine` with `state`, `transition(event)`, and no invalid transitions.
+  Return one Python block only.
+grader:
+  kind: pytest
+  tests: |
+    from solution import StateMachine
+    def test_state():
+        sm = StateMachine("idle")
+        assert sm.transition("start") == "running"
+        assert sm.state == "running"

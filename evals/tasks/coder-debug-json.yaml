@@ -1,0 +1,20 @@
+id: coder-debug-json
+profile: coder
+task_type: debug
+prompt: |
+  Fix invalid JSON handling: return an empty dict for malformed input.
+  Return one Python block only.
+
+  ```python
+  import json
+  def parse_object(text):
+      return json.loads(text)
+  ```
+grader:
+  kind: pytest
+  tests: |
+    from solution import parse_object
+    def test_valid():
+        assert parse_object('{"x": 1}') == {"x": 1}
+    def test_malformed():
+        assert parse_object("{bad") == {}

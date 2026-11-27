@@ -1,0 +1,20 @@
+id: coder-high-review-async
+profile: coder-high
+task_type: review
+prompt: |
+  Implement a corrected async function that awaits the coroutine and never ignores it.
+  Return one Python block only.
+
+  ```python
+  async def run_task(coro):
+      coro
+  ```
+grader:
+  kind: pytest
+  tests: |
+    import asyncio
+    from solution import run_task
+    def test_await():
+        async def value():
+            return 42
+        assert asyncio.run(run_task(value())) == 42

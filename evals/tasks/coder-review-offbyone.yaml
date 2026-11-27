@@ -1,0 +1,16 @@
+id: coder-review-offbyone
+profile: coder
+task_type: review
+prompt: |
+  Review the code and identify the off-by-one defect. Return only the corrected Python function.
+
+  ```python
+  def first_n(values, n):
+      return values[:n - 1]
+  ```
+grader:
+  kind: pytest
+  tests: |
+    from solution import first_n
+    def test_first_n():
+        assert first_n([1, 2, 3], 2) == [1, 2]

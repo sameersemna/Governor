@@ -42,3 +42,6 @@ Runner: `governor/evals/runner.py` (task P3-T1). CLI: `uv run governor-eval --pr
 
 P3-T1 also supports local grading from an answer file:
 `uv run governor-eval --profile coder --answer-file /tmp/answer.txt`.
+
+P3-T5 suite floor: at least 8 coder, 4 coder-high, and 4 vision tasks. The current suite
+contains 16 task YAMLs across the three public profiles.

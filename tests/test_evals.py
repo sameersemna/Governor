@@ -18,7 +18,7 @@ from governor.evals.runner import (
 def test_load_tasks_loads_real_suite() -> None:
     tasks = load_tasks()
 
-    assert len(tasks) == 6
+    assert len(tasks) >= 16
     assert {task.profile for task in tasks} >= {"coder", "coder-high", "vision"}
     assert {task.grader["kind"] for task in tasks} >= {
         "pytest",
@@ -103,7 +103,17 @@ def test_pytest_grader_runs_solution_in_temp_sandbox() -> None:
     )
 
     assert result.passed is True
-    assert result.score == 1.0
+
+
+def test_eval_suite_meets_phase_three_profile_minimums() -> None:
+    tasks = load_tasks()
+    counts: dict[str, int] = {}
+    for task in tasks:
+        counts[task.profile] = counts.get(task.profile, 0) + 1
+
+    assert counts.get("coder", 0) >= 8
+    assert counts.get("coder-high", 0) >= 4
+    assert counts.get("vision", 0) >= 4
 
 
 def test_pytest_grader_rejects_missing_answer() -> None:

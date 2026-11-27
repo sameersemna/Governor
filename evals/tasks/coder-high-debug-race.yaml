@@ -1,0 +1,14 @@
+id: coder-high-debug-race
+profile: coder-high
+task_type: debug
+prompt: |
+  Implement `safe_increment(counter, lock)` using lock and return the incremented value.
+  Return one Python block only.
+grader:
+  kind: pytest
+  tests: |
+    import threading
+    from solution import safe_increment
+    def test_safe():
+        lock = threading.Lock()
+        assert safe_increment({"value": 1}, lock) == 2

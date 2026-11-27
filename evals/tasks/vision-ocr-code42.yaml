@@ -1,0 +1,8 @@
+id: vision-ocr-code42
+profile: vision
+task_type: vision_ocr
+image: assets/gov42.png
+prompt: Read the code written in the image and return only the code.
+grader:
+  kind: regex
+  patterns: ['^\\s*42\\s*$']

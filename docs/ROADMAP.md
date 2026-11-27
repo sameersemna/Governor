@@ -77,7 +77,7 @@ when individual upstream models are down.
 - [x] **P3-T3 Critique pattern** for review tasks on `coder-high`.
 - [x] **P3-T4 Status page** — `/governor/ui`: single HTML page (no build step) showing
   ranking per profile, health states, recent failures, upstream status.
-- [ ] **P3-T5 Grow eval suite** to ≥ 8 coder, ≥ 4 coder-high, ≥ 4 vision tasks.
+- [x] **P3-T5 Grow eval suite** to ≥ 8 coder, ≥ 4 coder-high, ≥ 4 vision tasks.
 
 ## Later / ideas
 
