@@ -273,18 +273,47 @@ def select_route(
     providers = {primary.provider}
     families = {primary.family}
 
-    for model in ranking[1:]:
+    remaining = ranking[1:]
+
+    # 1. Prefer different provider and family for every fallback slot.
+    for model in remaining:
         if len(fallbacks) >= cfg.max_fallbacks:
             break
+        if model.provider not in providers and model.family not in families:
+            fallbacks.append(model.id)
+            providers.add(model.provider)
+            families.add(model.family)
+
+    # 2. If the pool cannot fill every slot, prefer a different provider.
+    for model in remaining:
+        if len(fallbacks) >= cfg.max_fallbacks:
+            break
+        if model.id in fallbacks:
+            continue
         if model.provider not in providers:
             fallbacks.append(model.id)
             providers.add(model.provider)
             families.add(model.family)
-        elif model.family not in families:
+
+    # 3. Prefer a different family before adding any remaining ranked candidate.
+    for model in remaining:
+        if len(fallbacks) >= cfg.max_fallbacks:
+            break
+        if model.id in fallbacks:
+            continue
+        if model.family not in families:
             fallbacks.append(model.id)
+            providers.add(model.provider)
             families.add(model.family)
-        else:
+
+    # 4. Fill short pools deterministically from the remaining ranking.
+    for model in remaining:
+        if len(fallbacks) >= cfg.max_fallbacks:
+            break
+        if model.id not in fallbacks:
             fallbacks.append(model.id)
+            providers.add(model.provider)
+            families.add(model.family)
 
     return Route(
         profile=features.profile,

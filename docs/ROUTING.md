@@ -194,6 +194,36 @@ profile/request/context/health constraints, scoring from configured priors, and 
 provider-diverse fallbacks.
 5. Persist the new pin after the first successful response.
 
+### 4.4 Ranked fallback execution
+
+Every eligible pseudo-model is routed as an ordered attempt chain: one primary and up to
+`routing.max_fallbacks` ranked alternatives (three alternatives by default). Selection
+first prefers candidates with a provider and family different from earlier picks, then
+falls back to provider-diverse and family-diverse candidates before deterministic ranked
+fill. Canary routing keeps the original ranked alternatives after replacing the primary.
+
+Before caller-visible output, Governor retries the next eligible candidate after:
+
+- HTTP 429/5xx/4xx model faults
+- network, timeout, malformed JSON, or invalid completion-envelope failures
+- TTFT beyond `routing.ttft_deadline_s`
+- garbage or incomplete pre-content streams
+
+HTTP 200 is validated as a usable OpenAI chat-completion envelope before it is accepted.
+Tool-call responses require `tool_calls`; text/image responses require usable content or
+image fields. This prevents a valid status code with empty `choices` or a missing message
+from suppressing the fallback chain.
+
+Once a stream has yielded caller-visible bytes, the chosen model owns the remaining
+stream. Governor does not restart another provider after the first byte. It closes the
+stream with a protocol error for a cut or post-content error instead of substituting a
+second answer.
+
+Cascade and critique patterns also consume ranked fallback lists: if the first escalation
+or critic fails, later eligible alternatives are tried before the pattern fails.
+Native `systemone` calls use the configured Jev/Clef chain with the same 1.2-second
+decision budget and move to the next typed model when one times out or rejects the payload.
+
 ## 5. Health state machine
 
 | Event | From | To | Notes |

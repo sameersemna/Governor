@@ -31,7 +31,9 @@ FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "9router_models.jso
 
 @dataclass
 class Behaviour:
-    kind: str = "ok"  # ok | status | slow | tool_call | garbage | cut_stream
+    # ok | status | slow | tool_call | garbage | cut_stream |
+    # invalid_completion | midstream_error | stream_error
+    kind: str = "ok"
     text: str = "OK"
     status_code: int = 200
     retry_after: int | None = None
@@ -64,6 +66,21 @@ class Behaviour:
     def cut_stream(text: str = "partial ") -> Behaviour:
         """Streams some chunks, then drops the connection without [DONE]."""
         return Behaviour("cut_stream", text=text)
+
+    @staticmethod
+    def invalid_completion() -> Behaviour:
+        """200 OK with a JSON body that is not a usable chat completion."""
+        return Behaviour("invalid_completion")
+
+    @staticmethod
+    def midstream_error(text: str = "partial ") -> Behaviour:
+        """Streams a first chunk, then drops the connection with an HTTP read error."""
+        return Behaviour("midstream_error", text=text)
+
+    @staticmethod
+    def stream_error() -> Behaviour:
+        """Returns HTTP 200 with an SSE error before any content."""
+        return Behaviour("stream_error")
 
 
 class FakeUpstream:
@@ -103,6 +120,10 @@ class FakeUpstream:
                 )
             if b.kind == "garbage":
                 return Response("<html>upstream proxy error</html>", media_type="text/html")
+            if b.kind == "invalid_completion":
+                return JSONResponse(
+                    {"id": "chatcmpl-invalid", "object": "chat.completion", "choices": []}
+                )
             if b.ttft_s:
                 await asyncio.sleep(b.ttft_s)
             if body.get("stream"):
@@ -173,6 +194,9 @@ def _completion(model: str, b: Behaviour) -> dict[str, Any]:
 
 
 async def _stream(model: str, b: Behaviour) -> AsyncIterator[bytes]:
+    if b.kind == "stream_error":
+        yield b'data: {"error":{"message":"upstream stream error","code":"503"}}\n\n'
+        return
     words = b.text.split(" ")
     for i, w in enumerate(words):
         chunk = {
@@ -185,7 +209,7 @@ async def _stream(model: str, b: Behaviour) -> AsyncIterator[bytes]:
         }
         yield f"data: {json.dumps(chunk)}\n\n".encode()
         await asyncio.sleep(0)
-    if b.kind == "cut_stream":
+    if b.kind in {"cut_stream", "midstream_error"}:
         return
     final = {
         "id": "chatcmpl-fake",

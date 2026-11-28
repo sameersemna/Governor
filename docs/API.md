@@ -34,7 +34,7 @@ Response headers:
 |---|---|
 | `x-governor-model` | Upstream model that produced the answer |
 | `x-governor-route-id` | UUID; look it up at `/governor/routes/{id}` |
-| `x-governor-fallbacks` | Number of models tried before success |
+| `x-governor-fallbacks` | Number of ranked fallback models tried before success |
 | `x-governor-reason` | Short reason, e.g. `pinned`, `top-score debug 0.81`, `explore` |
 
 The `model` field in the body is rewritten to the profile name when

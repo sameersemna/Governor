@@ -532,8 +532,11 @@ async def chat_completions(
                 )
             )
             if canary_valid:
+                original_fallbacks = list(route.fallbacks)
                 route.primary = canary_model_id
-                route.fallbacks = []
+                route.fallbacks = [
+                    model_id for model_id in original_fallbacks if model_id != canary_model_id
+                ]
                 route.reason = "canary"
                 route.score_source = "canary"
     if x_governor_model:
@@ -708,6 +711,7 @@ async def chat_completions(
                 state.upstream,
                 drafter=drafter,
                 escalator=escalator,
+                fallback_escalators=route.fallbacks[1:] if len(route.fallbacks) > 1 else [],
                 body=upstream_body,
                 draft_gate=lambda answer: bool(answer.strip()),
                 now=now,
@@ -833,6 +837,8 @@ async def chat_completions(
                 state.upstream,
                 drafter=drafter,
                 critic=critic,
+                fallback_drafters=route.fallbacks,
+                fallback_critics=route.fallbacks,
                 body=upstream_body,
                 now=now,
                 ttft_deadline_s=cfg.routing.ttft_deadline_s,

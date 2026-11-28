@@ -82,6 +82,9 @@ when individual upstream models are down.
 
 ## Later / ideas
 
+- [x] Ranked fallback hardening — primary plus up to three provider/family-diverse alternatives,
+  HTTP-200 envelope validation, canary fallback retention, post-byte stream protection, and
+  cascade/critique fallback alternatives.
 - [x] Capability pseudo-model profiles — `agent`, `research`, `long-context`, `reasoning`,
   and `document` route only concrete free chat candidates matching their declared capabilities.
 - `/v1/responses` and Anthropic `/v1/messages` front-ends (Claude Code direct)

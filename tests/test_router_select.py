@@ -137,6 +137,7 @@ def test_fallbacks_prefer_different_providers(
     assert route.primary
     primary_provider = by_id[route.primary].provider
     fallback_providers = [by_id[model_id].provider for model_id in route.fallbacks]
+    assert len(route.fallbacks) <= cfg.routing.max_fallbacks
     assert all(provider != primary_provider for provider in fallback_providers)
 
 

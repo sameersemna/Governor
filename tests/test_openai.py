@@ -7,6 +7,7 @@ from asgi_lifespan import LifespanManager
 
 from governor.catalog import UpstreamModel
 from governor.config import GovernorConfig, Secrets
+from governor.health import HealthState, ModelHealth
 from governor.main import create_app
 from tests.fakes.fake_upstream import Behaviour, FakeUpstream
 
@@ -300,6 +301,69 @@ async def test_chat_completion_canary_holds_until_labeled_samples_exist(
         assert route.status_code == 200
         assert route.json()["decision"]["mode"] == "canary"
         assert route.json()["decision"]["score_source"] in {"prior", "canary_holdout"}
+
+
+async def test_chat_completion_canary_failure_falls_back_to_ranked_model(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    canary = cfg.model_copy(deep=True)
+    canary.decision.route_integration = "canary"
+    canary.decision.canary_model_id = "nvidia/nemotron-3-ultra-550b-a55b"
+    canary.decision.canary_percent = 1.0
+    canary.decision.canary_minimum_samples = 1
+    fake_upstream.script(canary.decision.canary_model_id, Behaviour.status(503))
+    fallback = "ps/laguna-s-2.1"
+    fake_upstream.script(fallback, Behaviour.ok("canary fallback answer"))
+    app = create_app(
+        canary,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    app.state.gov.calibration_pairs = [(0.9, 1.0)]
+    app.state.gov.experiment_state = {
+        "mode": "canary",
+        "canary_percent": 1.0,
+        "canary_model_id": canary.decision.canary_model_id,
+        "minimum_samples": 1,
+        "rollback_active": False,
+    }
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        await app.state.gov.health_store.set(
+            ModelHealth(
+                model_id=canary.decision.canary_model_id,
+                state=HealthState.HEALTHY,
+            )
+        )
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Debug failing pytest"}],
+                "stream": False,
+            },
+        )
+        route = None
+        if response.status_code == 200:
+            route_id = response.headers.get("x-governor-route-id")
+            route = await client.get(f"/governor/routes/{route_id}") if route_id else None
+
+    assert response.status_code == 200
+    assert response.headers["x-governor-model"] != canary.decision.canary_model_id
+    assert route is not None
+    assert route.status_code == 200
+    assert route.json()["decision"]["reason"] == "canary"
+    legs = route.json()["legs"]
+    assert legs[0]["model_id"] == canary.decision.canary_model_id
+    assert len(legs) >= 2
+    assert legs[1]["model_id"] != canary.decision.canary_model_id
+    assert response.headers["x-governor-model"] == legs[1]["model_id"]
 
 
 async def test_chat_completion_decisions_disabled_uses_heuristic_source(

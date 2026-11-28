@@ -93,11 +93,73 @@ def _cascade_hard_checks_pass(
     return bool(checks["tool_json_valid"])
 
 
+def _valid_chat_completion_payload(payload: Any) -> bool:
+    """Return whether a 200 chat-completion response has a usable OpenAI shape."""
+    if not isinstance(payload, dict):
+        return False
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return False
+    choice = choices[0]
+    if not isinstance(choice, dict):
+        return False
+    message = choice.get("message")
+    if isinstance(message, dict):
+        content = message.get("content")
+        tool_calls = message.get("tool_calls")
+        images = message.get("images")
+        if isinstance(content, str):
+            return True
+        if isinstance(tool_calls, list) and bool(tool_calls):
+            return True
+        return bool(isinstance(images, list) and bool(images))
+    text = choice.get("text")
+    return isinstance(text, str)
+
+
+def _stream_protocol_state(chunks: list[bytes]) -> dict[str, bool]:
+    """Classify buffered SSE bytes into error, content, and completion states."""
+    state = {"has_error": False, "has_content": False, "complete": False}
+    text = b"".join(chunks).decode("utf-8", errors="replace")
+    for line in text.splitlines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            state["complete"] = True
+            continue
+        try:
+            payload = json.loads(data)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("error") is not None:
+            state["has_error"] = True
+        choices = payload.get("choices")
+        if not isinstance(choices, list) or not choices:
+            continue
+        choice = choices[0]
+        if not isinstance(choice, dict):
+            continue
+        delta = choice.get("delta")
+        if not isinstance(delta, dict):
+            continue
+        content = delta.get("content")
+        tool_calls = delta.get("tool_calls")
+        if (isinstance(content, str) and bool(content)) or (
+            isinstance(tool_calls, list) and bool(tool_calls)
+        ):
+            state["has_content"] = True
+    return state
+
+
 async def cascade(
     app_or_upstream: Any,
     *,
     drafter: str,
     escalator: str,
+    fallback_escalators: list[str] | None = None,
     body: dict[str, Any],
     draft_gate: Any,
     now: float,
@@ -142,39 +204,47 @@ async def cascade(
                 drafter=drafter,
             )
 
-        final_body = dict(body)
-        final_body["model"] = escalator
-        final_body["stream"] = False
-        final_response = await asyncio.wait_for(
-            client.post(
-                "/v1/chat/completions",
-                json=final_body,
-                timeout=ttft_deadline_s,
-            ),
-            timeout=ttft_deadline_s,
-        )
-        if final_response.status_code >= 400:
+        escalators: list[str] = []
+        for model_id in [escalator, *(fallback_escalators or [])]:
+            if model_id and model_id not in escalators and model_id != drafter:
+                escalators.append(model_id)
+        for selected_escalator in escalators:
+            final_body = dict(body)
+            final_body["model"] = selected_escalator
+            final_body["stream"] = False
+            try:
+                final_response = await asyncio.wait_for(
+                    client.post(
+                        "/v1/chat/completions",
+                        json=final_body,
+                        timeout=ttft_deadline_s,
+                    ),
+                    timeout=ttft_deadline_s,
+                )
+            except (TimeoutError, httpx.HTTPError):
+                continue
+            if final_response.status_code >= 400:
+                continue
+            try:
+                final_payload = final_response.json()
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+            if not _valid_chat_completion_payload(final_payload):
+                continue
+            final_answer = _message_text(final_payload)
+            if not final_answer.strip():
+                continue
+            sse_text = _sse_answer(final_answer) if body.get("stream") is True else ""
             return CascadeResult(
-                accepted=False,
-                answer="",
+                accepted=True,
+                answer=final_answer,
+                sse_text=sse_text,
                 drafter=drafter,
-                escalator=escalator,
+                escalator=selected_escalator,
             )
-        try:
-            final_payload = final_response.json()
-            final_answer = str(final_payload["choices"][0]["message"]["content"] or "")
-        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
-            return CascadeResult(
-                accepted=False,
-                answer="",
-                drafter=drafter,
-                escalator=escalator,
-            )
-        sse_text = _sse_answer(final_answer) if body.get("stream") is True else ""
         return CascadeResult(
-            accepted=True,
-            answer=final_answer,
-            sse_text=sse_text,
+            accepted=False,
+            answer="",
             drafter=drafter,
             escalator=escalator,
         )
@@ -215,10 +285,15 @@ class CritiqueResult:
 
 
 def _message_text(payload: Any) -> str:
-    try:
-        return str(payload["choices"][0]["message"]["content"] or "")
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+    if not _valid_chat_completion_payload(payload):
         return ""
+    choice = payload["choices"][0]
+    message = choice.get("message")
+    if isinstance(message, dict):
+        content = message.get("content")
+        return str(content) if isinstance(content, str) else ""
+    text = choice.get("text")
+    return str(text) if isinstance(text, str) else ""
 
 
 async def critique(
@@ -226,6 +301,8 @@ async def critique(
     *,
     drafter: str,
     critic: str,
+    fallback_drafters: list[str] | None = None,
+    fallback_critics: list[str] | None = None,
     body: dict[str, Any],
     now: float,
     ttft_deadline_s: float,
@@ -249,52 +326,108 @@ async def critique(
         transport=transport,
         base_url="http://governor-upstream",
     ) as client:
-        draft_body = dict(body)
-        draft_body["model"] = drafter
-        draft_body["stream"] = False
-        draft_response = await asyncio.wait_for(
-            client.post(
-                "/v1/chat/completions",
-                json=draft_body,
-                timeout=ttft_deadline_s,
-            ),
-            timeout=ttft_deadline_s,
-        )
         draft = ""
-        if draft_response.status_code < 400:
-            draft = _message_text(draft_response.json())
+        selected_drafter = drafter
+        drafter_candidates: list[str] = []
+        for model_id in [drafter, *(fallback_drafters or [])]:
+            if model_id and model_id not in drafter_candidates:
+                drafter_candidates.append(model_id)
+        for candidate in drafter_candidates:
+            draft_body = dict(body)
+            draft_body["model"] = candidate
+            draft_body["stream"] = False
+            try:
+                draft_response = await asyncio.wait_for(
+                    client.post(
+                        "/v1/chat/completions",
+                        json=draft_body,
+                        timeout=ttft_deadline_s,
+                    ),
+                    timeout=ttft_deadline_s,
+                )
+            except (TimeoutError, httpx.HTTPError):
+                continue
+            if draft_response.status_code >= 400:
+                continue
+            try:
+                draft_payload = draft_response.json()
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+            candidate_draft = _message_text(draft_payload)
+            if candidate_draft.strip():
+                selected_drafter = candidate
+                draft = candidate_draft
+                break
+        if not draft:
+            return CritiqueResult(
+                accepted=False,
+                answer="",
+                drafter=drafter,
+                critic=critic,
+                error="drafter_failed",
+            )
 
-        critic_body = dict(body)
-        critic_body["model"] = critic
-        critic_body["stream"] = False
-        critic_body["tools"] = None
-        critic_body["messages"] = [
-            {
-                "role": "system",
-                "content": (
-                    "Review the draft and return concrete defects only. "
-                    "If no concrete defects exist, answer exactly: No concrete defects."
-                ),
-            },
-            {"role": "user", "content": draft},
-        ]
-        critic_response = await asyncio.wait_for(
-            client.post(
-                "/v1/chat/completions",
-                json=critic_body,
-                timeout=ttft_deadline_s,
-            ),
-            timeout=ttft_deadline_s,
-        )
         critique_text = ""
-        if critic_response.status_code < 400:
-            critique_text = _message_text(critic_response.json())
+        selected_critic = critic
+        critic_candidates: list[str] = []
+        selected_drafter_family = selected_drafter.split("/", 1)[0].lower()
+        for model_id in [critic, *(fallback_critics or [])]:
+            if model_id and model_id not in critic_candidates:
+                critic_candidates.append(model_id)
+        for candidate in critic_candidates:
+            candidate_family = candidate.split("/", 1)[0].lower()
+            if candidate_family == selected_drafter_family:
+                continue
+            critic_body = dict(body)
+            critic_body["model"] = candidate
+            critic_body["stream"] = False
+            critic_body["tools"] = None
+            critic_body["messages"] = [
+                {
+                    "role": "system",
+                    "content": (
+                        "Review the draft and return concrete defects only. "
+                        "If no concrete defects exist, answer exactly: No concrete defects."
+                    ),
+                },
+                {"role": "user", "content": draft},
+            ]
+            try:
+                critic_response = await asyncio.wait_for(
+                    client.post(
+                        "/v1/chat/completions",
+                        json=critic_body,
+                        timeout=ttft_deadline_s,
+                    ),
+                    timeout=ttft_deadline_s,
+                )
+            except (TimeoutError, httpx.HTTPError):
+                continue
+            if critic_response.status_code >= 400:
+                continue
+            try:
+                critic_payload = critic_response.json()
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+            candidate_critique = _message_text(critic_payload)
+            if candidate_critique.strip():
+                selected_critic = candidate
+                critique_text = candidate_critique
+                break
+        if not critique_text:
+            return CritiqueResult(
+                accepted=False,
+                answer="",
+                drafter=selected_drafter,
+                critic=selected_critic,
+                error="critic_failed",
+            )
 
         if "no concrete defects" in critique_text.lower():
             answer = draft
         else:
             revise_body = dict(body)
-            revise_body["model"] = drafter
+            revise_body["model"] = selected_drafter
             revise_body["stream"] = False
             revise_body["messages"] = [
                 {"role": "system", "content": "Revise the draft once using concrete defects."},
@@ -319,8 +452,8 @@ async def critique(
         accepted=bool(answer),
         answer=answer,
         sse_text=sse_text,
-        drafter=drafter,
-        critic=critic,
+        drafter=selected_drafter,
+        critic=selected_critic,
     )
 
 
@@ -348,10 +481,10 @@ async def single(
         for model_id in [primary, *fallbacks]:
             upstream_body = dict(body)
             upstream_body["model"] = model_id
+            first_byte = False
+            chunks: list[bytes] = []
             try:
                 if upstream_body.get("stream") is True:
-                    chunks: list[bytes] = []
-                    first_byte = False
                     async with client.stream(
                         "POST",
                         endpoint,
@@ -383,21 +516,103 @@ async def single(
                             continue
                         try:
                             stream_iterator = response.aiter_bytes()
-                            first = await asyncio.wait_for(
-                                anext(stream_iterator),
-                                timeout=ttft_deadline_s,
-                            )
-                            if first:
-                                first_byte = True
-                                chunks.append(first)
-                            async for raw in stream_iterator:
+                            loop = asyncio.get_running_loop()
+                            deadline = loop.time() + ttft_deadline_s
+                            while True:
+                                remaining = deadline - loop.time()
+                                if remaining <= 0:
+                                    break
+                                try:
+                                    raw = await asyncio.wait_for(
+                                        anext(stream_iterator),
+                                        timeout=remaining,
+                                    )
+                                except StopAsyncIteration:
+                                    break
+                                except TimeoutError:
+                                    break
                                 if raw:
                                     chunks.append(raw)
-                        except TimeoutError:
-                            failures[model_id] = FailureClass.TIMEOUT
+                                stream_state = _stream_protocol_state(chunks)
+                                if stream_state["has_error"]:
+                                    failures[model_id] = FailureClass.PROTOCOL
+                                    model_health[model_id] = on_failure(
+                                        model_health[model_id],
+                                        FailureClass.PROTOCOL,
+                                        now,
+                                        threshold=cfg.circuit.failure_threshold,
+                                        open_for_s=cfg.circuit.open_for_s,
+                                        cooldown_s=cfg.quota_cooldown_default_s,
+                                        dead_recheck_s=cfg.dead_recheck_s,
+                                    )
+                                    break
+                                if stream_state["has_content"]:
+                                    first_byte = True
+                                    break
+                                if stream_state["complete"]:
+                                    break
+                            if not first_byte:
+                                if failures.get(model_id) != FailureClass.PROTOCOL:
+                                    failures[model_id] = (
+                                        FailureClass.PROTOCOL if chunks else FailureClass.TIMEOUT
+                                    )
+                                model_health[model_id] = on_failure(
+                                    model_health[model_id],
+                                    failures[model_id],
+                                    now,
+                                    threshold=cfg.circuit.failure_threshold,
+                                    open_for_s=cfg.circuit.open_for_s,
+                                    cooldown_s=cfg.quota_cooldown_default_s,
+                                    dead_recheck_s=cfg.dead_recheck_s,
+                                )
+                                continue
+                            try:
+                                async for raw in stream_iterator:
+                                    if raw:
+                                        chunks.append(raw)
+                            except TimeoutError:
+                                failures[model_id] = FailureClass.PROTOCOL
+                                model_health[model_id] = on_failure(
+                                    model_health[model_id],
+                                    FailureClass.PROTOCOL,
+                                    now,
+                                    threshold=cfg.circuit.failure_threshold,
+                                    open_for_s=cfg.circuit.open_for_s,
+                                    cooldown_s=cfg.quota_cooldown_default_s,
+                                    dead_recheck_s=cfg.dead_recheck_s,
+                                )
+                                return SinglePatternResult(
+                                    ok=True,
+                                    model_id=model_id,
+                                    health=model_health[primary],
+                                    model_health=model_health,
+                                    chunks=chunks,
+                                    failures=failures,
+                                )
+                        except httpx.HTTPError:
+                            if first_byte:
+                                failures[model_id] = FailureClass.PROTOCOL
+                                model_health[model_id] = on_failure(
+                                    model_health[model_id],
+                                    FailureClass.PROTOCOL,
+                                    now,
+                                    threshold=cfg.circuit.failure_threshold,
+                                    open_for_s=cfg.circuit.open_for_s,
+                                    cooldown_s=cfg.quota_cooldown_default_s,
+                                    dead_recheck_s=cfg.dead_recheck_s,
+                                )
+                                return SinglePatternResult(
+                                    ok=True,
+                                    model_id=model_id,
+                                    health=model_health[primary],
+                                    model_health=model_health,
+                                    chunks=chunks,
+                                    failures=failures,
+                                )
+                            failures[model_id] = FailureClass.NETWORK
                             model_health[model_id] = on_failure(
                                 model_health[model_id],
-                                FailureClass.TIMEOUT,
+                                FailureClass.NETWORK,
                                 now,
                                 threshold=cfg.circuit.failure_threshold,
                                 open_for_s=cfg.circuit.open_for_s,
@@ -440,6 +655,25 @@ async def single(
                             timeout=ttft_deadline_s,
                         )
                     except TimeoutError:
+                        if upstream_body.get("stream") is True and first_byte:
+                            failures[model_id] = FailureClass.PROTOCOL
+                            model_health[model_id] = on_failure(
+                                model_health[model_id],
+                                FailureClass.PROTOCOL,
+                                now,
+                                threshold=cfg.circuit.failure_threshold,
+                                open_for_s=cfg.circuit.open_for_s,
+                                cooldown_s=cfg.quota_cooldown_default_s,
+                                dead_recheck_s=cfg.dead_recheck_s,
+                            )
+                            return SinglePatternResult(
+                                ok=True,
+                                model_id=model_id,
+                                health=model_health[primary],
+                                model_health=model_health,
+                                chunks=chunks,
+                                failures=failures,
+                            )
                         failures[model_id] = FailureClass.TIMEOUT
                         model_health[model_id] = on_failure(
                             model_health[model_id],
@@ -478,8 +712,20 @@ async def single(
                         )
                         continue
                     try:
-                        response.json()
+                        payload = response.json()
                     except (json.JSONDecodeError, ValueError):
+                        failures[model_id] = FailureClass.PROTOCOL
+                        model_health[model_id] = on_failure(
+                            model_health[model_id],
+                            FailureClass.PROTOCOL,
+                            now,
+                            threshold=cfg.circuit.failure_threshold,
+                            open_for_s=cfg.circuit.open_for_s,
+                            cooldown_s=cfg.quota_cooldown_default_s,
+                            dead_recheck_s=cfg.dead_recheck_s,
+                        )
+                        continue
+                    if not _valid_chat_completion_payload(payload):
                         failures[model_id] = FailureClass.PROTOCOL
                         model_health[model_id] = on_failure(
                             model_health[model_id],
@@ -512,6 +758,25 @@ async def single(
                     dead_recheck_s=cfg.dead_recheck_s,
                 )
             except httpx.HTTPError:
+                if upstream_body.get("stream") is True and first_byte:
+                    failures[model_id] = FailureClass.PROTOCOL
+                    model_health[model_id] = on_failure(
+                        model_health[model_id],
+                        FailureClass.PROTOCOL,
+                        now,
+                        threshold=cfg.circuit.failure_threshold,
+                        open_for_s=cfg.circuit.open_for_s,
+                        cooldown_s=cfg.quota_cooldown_default_s,
+                        dead_recheck_s=cfg.dead_recheck_s,
+                    )
+                    return SinglePatternResult(
+                        ok=True,
+                        model_id=model_id,
+                        health=model_health[primary],
+                        model_health=model_health,
+                        chunks=chunks,
+                        failures=failures,
+                    )
                 failures[model_id] = FailureClass.NETWORK
                 model_health[model_id] = on_failure(
                     model_health[model_id],

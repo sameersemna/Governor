@@ -226,6 +226,8 @@ class SystemOneDecisionClient:
         answers = payload.get("answers")
         if not isinstance(answers, dict):
             return None
+        if not answers:
+            return None
         task_answer = answers.get("task_type")
         complexity_answer = answers.get("complexity")
         if not isinstance(task_answer, dict) or not isinstance(complexity_answer, dict):
@@ -340,7 +342,8 @@ class SystemOneDecisionClient:
                     result_payload = payload.get("result")
                     if isinstance(result_payload, dict):
                         payload = result_payload
-                    if not isinstance(payload.get("answers"), dict):
+                    answers = payload.get("answers")
+                    if not isinstance(answers, dict) or not answers:
                         attempt_outcomes.append((model, "invalid_decision"))
                         continue
                     attempt_outcomes.append((model, "success"))
