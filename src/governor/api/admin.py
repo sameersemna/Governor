@@ -1968,7 +1968,7 @@ function updateChatProfileUI(){
   if(researchPanel)researchPanel.hidden=!research;
   if(longContextPanel)longContextPanel.hidden=!longContext;
   if(reasoningPanel)reasoningPanel.hidden=!reasoning;
-  if(documentPanel)documentPanel.hidden=!document;
+  if(documentPanel)documentPanel.hidden=!documentProfile;
   if(stream){
     stream.checked=false;
     stream.disabled=systemone||text2image;

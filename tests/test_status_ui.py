@@ -109,6 +109,7 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert "PDF-capable" in html
     assert 'const documentProfile=chatProfile==="document";' in html
     assert "const document=" not in html
+    assert "documentPanel.hidden=!documentProfile" in html
     assert 'id="chat-document-panel"' in html
     assert 'getJson("/v1/models")' in html
     assert "data-profile=" not in html
