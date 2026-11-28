@@ -1312,6 +1312,53 @@ async def cancel_replay(request: Request, run_id: str) -> dict[str, Any]:
     return dict(run)
 
 
+@router.get("/governor/scores/status")
+async def score_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    scores: list[dict[str, Any]] = []
+    for (profile, task_type), breakdowns in state.latest_scores.items():
+        for breakdown in breakdowns:
+            scores.append(
+                {
+                    "profile": profile,
+                    "task_type": task_type,
+                    "model_id": breakdown.model_id,
+                    "quality": breakdown.quality,
+                    "reliability": breakdown.reliability,
+                    "latency": breakdown.latency,
+                    "cost": breakdown.cost,
+                    "total": breakdown.total,
+                    "sample_count": breakdown.sample_count,
+                    "confidence": breakdown.confidence,
+                    "prior_version": breakdown.prior_version,
+                    "policy_version": breakdown.policy_version,
+                }
+            )
+    scores.sort(
+        key=lambda item: (
+            str(item["profile"]),
+            str(item["task_type"]),
+            -float(item["total"]),
+        )
+    )
+    return {
+        "count": len(scores),
+        "recompute_at": getattr(state, "score_recompute_at", 0.0),
+        "prior_version": getattr(
+            state,
+            "scoring_prior_version",
+            getattr(state.cfg.scoring, "prior_version", "v1"),
+        ),
+        "policy_version": getattr(
+            state,
+            "scoring_policy_version",
+            getattr(state.cfg.scoring, "policy_version", "v1"),
+        ),
+        "scores": scores[:500],
+    }
+
+
 @router.get("/governor/calibration")
 async def calibration(request: Request) -> dict[str, Any]:
     _guard(request)
@@ -2144,6 +2191,10 @@ canvas { width:100%!important;height:100%!important; }
       <div class="card-head"><h2>Decision calibration</h2><span class="muted">labeled evidence only</span></div>
       <div id="calibration-status" class="kv-list"><div class="empty-state">No labeled evidence</div></div>
     </article>
+    <article class="card" style="margin-bottom:14px">
+      <div class="card-head"><h2>Score recalibration</h2><span class="muted">sample confidence and versions</span></div>
+      <div id="score-status" class="kv-list"><div class="empty-state">No recalibration evidence</div></div>
+    </article>
     <div class="decision-breakdown">
       <article class="card"><div class="card-head"><h2>Sources</h2><span class="muted">Jev · Clef · cache · heuristic</span></div><div class="breakdown-list" id="decision-source-breakdown"><div class="empty-state">No decisions recorded</div></div></article>
       <article class="card"><div class="card-head"><h2>Task types</h2><span class="muted">classified work</span></div><div class="breakdown-list" id="decision-task-breakdown"><div class="empty-state">No decisions recorded</div></div></article>
@@ -2838,6 +2889,23 @@ async function refreshCalibration(){
     document.getElementById("calibration-status").innerHTML='<div class="empty-state">Calibration evidence unavailable</div>';
   }
 }
+async function refreshScores(){
+  try{
+    const status=await getJson("/governor/scores/status");
+    const top=(status.scores||[]).slice(0,8);
+    document.getElementById("score-status").innerHTML=[
+      configRow("Prior version",status.prior_version||"v1"),
+      configRow("Policy version",status.policy_version||"v1"),
+      configRow("Ranked rows",String(status.count||0)),
+      ...top.map(row=>configRow(
+        `${escapeHtml(row.profile)} · ${escapeHtml(row.task_type)} · ${escapeHtml(row.model_id)}`,
+        `${row.sample_count||0} samples · ${Math.round((row.confidence||0)*100)}%`
+      )),
+    ].join("");
+  }catch(e){
+    document.getElementById("score-status").innerHTML='<div class="empty-state">Score recalibration unavailable</div>';
+  }
+}
 async function refreshExperiments(){
   try{
     const status=await getJson("/governor/experiments");
@@ -3001,7 +3069,7 @@ function activateTab(tab){
   if(tab==="routes")renderRoutes();
   if(tab==="requests")renderRequests();
   if(tab==="metrics")renderMetrics();
-  if(tab==="decisions"){renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();}
+  if(tab==="decisions"){renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();refreshScores();}
   if(tab==="chat"){
     document.getElementById("chat-profile-value").textContent=chatProfile;
     if(!chatModelsLoaded)loadChatModels();
@@ -3048,7 +3116,7 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape")closeDrawers
 document.getElementById("refresh-routes").addEventListener("click",renderRoutes);
 document.getElementById("refresh-config").addEventListener("click",renderConfig);
 document.getElementById("refresh-metrics").addEventListener("click",renderMetrics);
-document.getElementById("refresh-decisions").addEventListener("click",()=>{renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();});
+document.getElementById("refresh-decisions").addEventListener("click",()=>{renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();refreshScores();});
 document.getElementById("replay-run").addEventListener("click",runReplay);
 document.getElementById("replay-cancel").addEventListener("click",cancelReplay);
 document.getElementById("experiment-shadow").addEventListener("click",()=>setExperiment("/governor/experiments/shadow"));

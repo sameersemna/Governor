@@ -179,6 +179,8 @@ promotion require explicit human ownership.
     - Recompute quality/reliability/latency/cost with sample counts and confidence.
     - Keep static priors and policy weights versioned.
     - Avoid silent “objective meaning” changes.
+    - Implemented in `compute_scores`, `score_snapshots` and `/governor/scores/status`;
+      no-history candidates remain confidence-zero while static priors remain the fallback.
 
 12. **Price/quota discovery**
     - Import provider prices and account quotas.

@@ -125,7 +125,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   profiles and persisted candidate evidence.
 - [x] **P4-T10 Canary controller** — progressive shadow/canary/rollback with minimum exposure,
   statistical/operational guardrails and human-gated promotion for new providers/evaluators.
-- [ ] **P4-T11 Statistical score recalibration** — recompute quality/reliability/latency/cost
+- [x] **P4-T11 Statistical score recalibration** — recompute quality/reliability/latency/cost
   with sample counts and confidence; version priors and policy weights.
 - [ ] **P4-T12 Price/quota discovery** — reconcile prices, account quotas, metadata age,
   unknown values and spend caps.

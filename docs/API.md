@@ -57,6 +57,7 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | GET | `/governor/decisions` | System One/heuristic aggregates and recent memory/durable traces |
 | GET | `/governor/decisions/graph` | Real request/cache/classifier/route/upstream/outcome graph |
 | GET | `/governor/calibration` | Explicit labeled confidence/outcome calibration; no live HTTP-success labels |
+| GET | `/governor/scores/status` | Recomputed score evidence counts, confidence and policy/prior versions |
 | POST | `/governor/routes/{route_id}/outcome` | Record `eval` or `verified_human` downstream outcome |
 | POST | `/governor/outcomes/ingest` | Generic labeled-outcome adapter envelope with route ID, basis, label source and privacy |
 | GET | `/governor/outcomes/status` | Counts of explicit outcomes by basis, label source and privacy |

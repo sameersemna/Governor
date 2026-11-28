@@ -543,6 +543,9 @@ class GovernorScheduler:
 
     async def _score_recompute(self) -> None:
         now = time.time()
+        self.state.score_recompute_at = now
+        self.state.scoring_prior_version = self.cfg.scoring.prior_version
+        self.state.scoring_policy_version = self.cfg.scoring.policy_version
         request_logs: list[Any] = []
         probe_results: list[Any] = []
         eval_results: list[Any] = []

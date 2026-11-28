@@ -300,6 +300,10 @@ class ScoreSnapshotRepository:
                         latency=score.latency,
                         cost=score.cost,
                         total=score.total,
+                        sample_count=score.sample_count,
+                        confidence=score.confidence,
+                        prior_version=score.prior_version,
+                        policy_version=score.policy_version,
                         at=now,
                     )
                     for score in scores

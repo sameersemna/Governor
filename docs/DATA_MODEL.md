@@ -16,7 +16,7 @@ Reference DDL: `migrations/0001_init.sql` (becomes Alembic revision 0001 in P1-T
 | `shadow_evidence` | one bounded side-effect-free candidate observation per route | shadow runner | compare live/candidate status and latency, forensics |
 | `experiment_transitions` | canary/shadow/rollback approval and stage transitions | experiment controllers | audit promotion and rollback decisions |
 | `eval_runs` / `eval_results` | nightly | eval runner | scoring (quality) |
-| `score_snapshots` | every 15 min per profile × task_type × model | scorer | dashboard, "why X?" |
+| `score_snapshots` | every 15 min per profile × task_type × model (`sample_count`, `confidence`, prior/policy version) | scorer | dashboard, "why X?" |
 
 Retention: request logs, traces, probes, health events, snapshots, outcomes, shadow evidence
 and eval records are deleted by the configured per-table windows after aggregates are folded

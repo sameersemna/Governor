@@ -204,6 +204,9 @@ class ScoringConfig(BaseModel):
     recompute_interval_s: int = 60
     snapshot_interval_s: int = 900
     score_ttl_s: int = 600
+    recalibration_min_samples: int = Field(default=30, ge=1)
+    prior_version: str = "prior-v1"
+    policy_version: str = "policy-v1"
     verified_model_prices: dict[str, dict[str, float]] = Field(default_factory=dict)
     unknown_paid_cost_score: float = Field(default=0.3, ge=0.0, le=1.0)
     verified_cost_reference_usd_per_million: float = Field(default=40.0, gt=0.0)
@@ -324,6 +327,10 @@ def validate_governor_config(raw: dict[str, Any]) -> tuple[str, ...]:
         issues.append("health.circuit.open_for_s: must be at least 1")
     if cfg.routing.ttft_deadline_s <= 0:
         issues.append("routing.ttft_deadline_s: must be positive")
+    if not cfg.scoring.prior_version.strip():
+        issues.append("scoring.prior_version: must be non-empty")
+    if not cfg.scoring.policy_version.strip():
+        issues.append("scoring.policy_version: must be non-empty")
     canary_stages = cfg.decision.canary_stages
     if (
         not canary_stages

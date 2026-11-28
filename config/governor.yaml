@@ -292,6 +292,9 @@ scoring:
   recompute_interval_s: 60
   snapshot_interval_s: 900
   score_ttl_s: 600
+  recalibration_min_samples: 30
+  prior_version: "prior-v1"
+  policy_version: "policy-v1"
   # Empty until verified USD/token data is supplied. Unknown paid models stay at 0.3.
   verified_model_prices: {}
   unknown_paid_cost_score: 0.3

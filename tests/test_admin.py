@@ -8,6 +8,7 @@ from asgi_lifespan import LifespanManager
 
 from governor.config import GovernorConfig, Secrets
 from governor.main import create_app
+from governor.router.scoring import ScoreBreakdown
 from tests.fakes.fake_upstream import FakeUpstream
 
 
@@ -33,6 +34,44 @@ async def test_admin_calibration_reports_no_unlabeled_evidence(
     assert response.status_code == 200
     assert response.json()["sample_count"] == 0
     assert response.json()["basis"] == "labeled_eval_or_verified_human_outcome"
+
+
+async def test_admin_score_status_reports_sample_confidence_and_versions(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    app.state.gov.latest_scores[("coder", "debug")] = [
+        ScoreBreakdown(
+            model_id="free/a",
+            quality=0.8,
+            reliability=0.9,
+            latency=0.7,
+            cost=1.0,
+            total=0.84,
+            sample_count=30,
+            confidence=0.5,
+            prior_version="prior-v1",
+            policy_version="policy-v1",
+        )
+    ]
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.get("/governor/scores/status")
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 1
+    assert response.json()["scores"][0]["sample_count"] == 30
+    assert response.json()["scores"][0]["confidence"] == 0.5
 
 
 async def test_admin_alert_status_reports_active_governor_alerts(

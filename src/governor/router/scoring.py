@@ -36,6 +36,10 @@ class ScoreBreakdown:
     latency: float
     cost: float
     total: float
+    sample_count: int = 0
+    confidence: float = 0.0
+    prior_version: str = "v1"
+    policy_version: str = "v1"
 
 
 TASK_TYPES: tuple[str, ...] = (
@@ -92,6 +96,14 @@ class ProbeOutcome:
 
 def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
     return max(low, min(high, value))
+
+
+def statistical_confidence(sample_count: int, *, minimum_samples: int = 30) -> float:
+    evidence_count = max(0, sample_count)
+    if evidence_count <= 0:
+        return 0.0
+    pseudo_count = max(1, minimum_samples)
+    return _clamp(evidence_count / (evidence_count + pseudo_count))
 
 
 def _verified_cost_score(
@@ -276,6 +288,33 @@ def _quality_score(
     return (prior_count * prior + eval_numerator + sum(passive_values)) / denominator
 
 
+def _quality_sample_count(
+    model_id: str,
+    profile: str,
+    task_type: str,
+    request_logs: list[RequestOutcome],
+    eval_results: list[EvalOutcome],
+) -> int:
+    task_evals = [
+        item
+        for item in eval_results
+        if item.model_id == model_id and item.profile == profile and item.task_type == task_type
+    ]
+    task_passives = [
+        item for item in request_logs if item.model_id == model_id and item.task_type == task_type
+    ]
+    if not task_evals and not task_passives:
+        task_evals = [
+            item for item in eval_results if item.model_id == model_id and item.profile == profile
+        ]
+        task_passives = [
+            item
+            for item in request_logs
+            if item.model_id == model_id and item.profile == profile and item.task_type is None
+        ]
+    return len(task_evals) + len(task_passives)
+
+
 def _reliability_score(
     model_id: str,
     request_logs: list[RequestOutcome],
@@ -344,6 +383,38 @@ def _reliability_score(
     return (weighted_successes + 2.0) / (weighted_count + 3.0)
 
 
+def _reliability_sample_count(
+    model_id: str,
+    request_logs: list[RequestOutcome],
+    probe_results: list[ProbeOutcome],
+) -> int:
+    count = 0
+    for item in request_logs:
+        if item.model_id != model_id:
+            continue
+        if item.failure is not None:
+            failure: FailureClass | None
+            if isinstance(item.failure, FailureClass):
+                failure = item.failure
+            else:
+                try:
+                    failure = FailureClass(str(item.failure))
+                except ValueError:
+                    continue
+            if failure not in MODEL_FAULTS:
+                continue
+        elif not item.ok:
+            failure = FailureClass.SERVER
+        else:
+            failure = None
+        if item.ok or failure in MODEL_FAULTS:
+            count += 1
+    for probe_item in probe_results:
+        if probe_item.model_id == model_id:
+            count += 1
+    return count
+
+
 def _median(values: list[float]) -> float:
     if not values:
         return 0.0
@@ -396,6 +467,32 @@ def _latency_score(
         else 0.0
     )
     return 0.7 * ttft_component + 0.3 * tokens_component
+
+
+def _latency_sample_count(
+    model_id: str,
+    request_logs: list[RequestOutcome],
+    probe_results: list[ProbeOutcome],
+    now: float,
+    scoring_config: ScoringConfig,
+) -> int:
+    cutoff = now - scoring_config.latency_window_h * 3600
+    count = 0
+    for item in request_logs:
+        if (
+            item.model_id == model_id
+            and cutoff <= item.at <= now
+            and (item.ttft_ms is not None or item.total_ms is not None)
+        ):
+            count += 1
+    for probe_item in probe_results:
+        if (
+            probe_item.model_id == model_id
+            and cutoff <= probe_item.at <= now
+            and (probe_item.ttft_ms is not None or probe_item.total_ms is not None)
+        ):
+            count += 1
+    return count
 
 
 def _weight_value(weights: Weights | Mapping[str, Any], name: str) -> float:
@@ -452,6 +549,30 @@ def compute_scores(
             cfg,
         )
         cost = _verified_cost_score(model, cfg)
+        quality_count = _quality_sample_count(
+            model.id,
+            profile,
+            task_type,
+            request_items,
+            eval_items,
+        )
+        reliability_count = _reliability_sample_count(
+            model.id,
+            request_items,
+            probe_items,
+        )
+        latency_count = _latency_sample_count(
+            model.id,
+            request_items,
+            probe_items,
+            now,
+            cfg,
+        )
+        sample_count = quality_count + reliability_count + latency_count
+        confidence = statistical_confidence(
+            sample_count,
+            minimum_samples=cfg.recalibration_min_samples,
+        )
         total = (
             _weight_value(weights, "quality") * quality
             + _weight_value(weights, "reliability") * reliability
@@ -466,6 +587,10 @@ def compute_scores(
                 latency=latency,
                 cost=cost,
                 total=total,
+                sample_count=sample_count,
+                confidence=confidence,
+                prior_version=cfg.prior_version,
+                policy_version=cfg.policy_version,
             )
         )
 

@@ -202,4 +202,8 @@ class ScoreSnapshot(Base):
     latency: Mapped[float] = mapped_column(Float, nullable=False)
     cost: Mapped[float] = mapped_column(Float, nullable=False)
     total: Mapped[float] = mapped_column(Float, nullable=False)
+    sample_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    prior_version: Mapped[str] = mapped_column(Text, nullable=False, default="v1")
+    policy_version: Mapped[str] = mapped_column(Text, nullable=False, default="v1")
     at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)

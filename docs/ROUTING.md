@@ -124,6 +124,10 @@ Measured task rankings are recomputed every `scoring.recompute_interval_s` from 
 Postgres request logs, probe results, and eval results. Request/probe/eval reads fail
 closed to empty evidence, while the last good in-memory score list remains available and
 static priors remain the fallback. Redis materialization failures do not fail routing.
+Each recomputed score carries observation counts and a bounded confidence value derived
+from `scoring.recalibration_min_samples`. Static priors and policy weights are identified
+by `scoring.prior_version` and `scoring.policy_version`; `/governor/scores/status` exposes
+the versions and ranked evidence metadata.
 
 Complexity remains recorded and versioned in route traces. It does not receive an
 independent model-ranking weight until there is complexity-labeled outcome/eval evidence;

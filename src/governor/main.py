@@ -154,6 +154,9 @@ class AppState:
             secrets=secrets,
         )
         self.latest_scores: dict[tuple[str, str], list[ScoreBreakdown]] = {}
+        self.score_recompute_at: float = 0.0
+        self.scoring_prior_version: str = cfg.scoring.prior_version
+        self.scoring_policy_version: str = cfg.scoring.policy_version
         self.snapshot_repository = (
             ScoreSnapshotRepository(self.database_engine)
             if self.database_engine is not None

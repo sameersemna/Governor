@@ -14,6 +14,7 @@ from governor.router.scoring import (
     ScoreBreakdown,
     compute_scores,
     materialize_scores,
+    statistical_confidence,
 )
 
 
@@ -27,6 +28,16 @@ def model(model_id: str, *, tier: str = "free") -> UpstreamModel:
         capabilities=DeclaredCapabilities(tools=True),
         context_length=128000,
     )
+
+
+def test_statistical_confidence_grows_with_observation_count() -> None:
+    zero = statistical_confidence(0, minimum_samples=30)
+    ten = statistical_confidence(10, minimum_samples=30)
+    thirty = statistical_confidence(30, minimum_samples=30)
+    hundred = statistical_confidence(100, minimum_samples=30)
+
+    assert zero == 0.0
+    assert 0.0 < ten < thirty < hundred <= 1.0
 
 
 def test_priors_dominate_with_no_history(cfg: GovernorConfig) -> None:
@@ -48,6 +59,10 @@ def test_priors_dominate_with_no_history(cfg: GovernorConfig) -> None:
 
     assert scores[0].model_id == "free/a"
     assert scores[0].quality > scores[1].quality
+    assert scores[0].sample_count == 0
+    assert scores[0].confidence == 0.0
+    assert scores[0].prior_version
+    assert scores[0].policy_version
 
 
 def test_fast_flaky_model_loses_to_slow_reliable_model(
