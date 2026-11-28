@@ -112,11 +112,15 @@ def select_route(
             if model.verified_vision is not None
             else model.capabilities.vision
         )
+        effective_image_output = model.capabilities.image_output
         if profile.requires.tools and not effective_tools:
             reasons.add("missing tools")
             continue
         if profile.requires.vision and not effective_vision:
             reasons.add("missing vision")
+            continue
+        if profile.requires.text2image and not effective_image_output:
+            reasons.add("missing image output")
             continue
         if features.has_images and not effective_vision:
             reasons.add("request needs vision")

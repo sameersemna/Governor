@@ -93,6 +93,10 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'id="view-settings"' in html
     assert 'id="chat-profile"' in html
     assert 'id="chat-model-select"' in html
+    assert 'id="chat-systemone-questions"' in html
+    assert 'id="chat-image-preview"' in html
+    assert "text2image" in html
+    assert "systemone" in html
     assert 'getJson("/v1/models")' in html
     assert "data-profile=" not in html
     assert 'id="chat-prompt"' in html
@@ -124,6 +128,34 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert "[.18,.26,.22,.42,.38,.61,.52,.76,.68,.83,.72,.96]" not in html
     assert "System One decision" in html
     assert "governor_decision_total" in html
+
+
+async def test_status_ui_has_viewport_safe_mobile_chat_layout(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.get("/governor/ui")
+
+    assert response.status_code == 200
+    html = response.text
+    assert 'document.body.classList.toggle("chat-active", tab === "chat");' in html
+    assert "body.chat-active .sidebar" in html
+    assert "body.chat-active .topbar" in html
+    assert "body.chat-active .chat-panel" in html
+    assert "height:calc(100dvh - 84px)" in html
     assert "String.fromCharCode(10)" in html
     assert "String.fromCharCode(10,10)" in html
     assert "setInterval(refresh,30000)" in html

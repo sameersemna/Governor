@@ -36,7 +36,7 @@ def test_snapshot_size(catalog: list[UpstreamModel]) -> None:
         ("cl/openrouter/fusion", "router"),
         ("nvidia/meta/llama-guard-4-12b", "special"),
         ("nvidia/parakeet-ctc-1.1b-asr", "special"),
-        ("cl/openai/gpt-5-image", "special"),
+        ("cl/openai/gpt-5-image", "chat"),
         ("cl/perplexity/sonar-pro", "special"),
         ("cl/anthropic/claude-opus-5.5", "chat"),
         ("gemini/gemini-3.8-flash", "chat"),
@@ -80,11 +80,17 @@ def test_profile_candidates(cfg: GovernorConfig, catalog: list[UpstreamModel]) -
     coder = candidates_for(catalog, cfg.profiles["coder"])
     vision = candidates_for(catalog, cfg.profiles["vision"])
     high = candidates_for(catalog, cfg.profiles["coder-high"])
+    text2image = candidates_for(catalog, cfg.profiles["text2image"])
+    systemone = candidates_for(catalog, cfg.profiles["systemone"])
     assert coder and vision and high
+    assert text2image
+    assert systemone
     assert all(m.capabilities.tools and m.tier == "free" for m in coder)
     assert all(m.capabilities.vision for m in vision)
     assert any(m.tier == "paid" for m in high)
     assert all(m.cls == "chat" for m in coder + vision + high)
+    assert all(m.capabilities.image_output for m in text2image)
+    assert all(m.cls == "decision" for m in systemone)
 
 
 def test_priors_most_specific_wins(cfg: GovernorConfig) -> None:

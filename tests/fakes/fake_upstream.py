@@ -71,6 +71,7 @@ class FakeUpstream:
         self.models_payload = models_payload or json.loads(FIXTURE.read_text())
         self.behaviours: dict[str, Behaviour] = {}
         self.calls: list[dict[str, Any]] = []
+        self.systemone_calls: list[dict[str, Any]] = []
         self.app = self._build()
 
     def script(self, model_id: str, behaviour: Behaviour) -> None:
@@ -107,6 +108,40 @@ class FakeUpstream:
             if body.get("stream"):
                 return StreamingResponse(_stream(model, b), media_type="text/event-stream")
             return JSONResponse(_completion(model, b))
+
+        @app.post("/v1/systemone")
+        async def systemone(request: Request) -> Response:
+            body = await request.json()
+            self.systemone_calls.append(body)
+            model = str(body.get("model") or "")
+            questions = body.get("questions") if isinstance(body.get("questions"), dict) else {}
+            answers: dict[str, Any] = {}
+            for name in questions:
+                answers[name] = {
+                    "choice": "positive" if name == "sentiment" else "normal",
+                    "confidence": 0.9,
+                    "probabilities": {},
+                }
+            if not answers:
+                answers = {
+                    "task_type": {
+                        "choice": "chat",
+                        "confidence": 0.9,
+                        "probabilities": {"chat": 0.9},
+                    },
+                    "complexity": {
+                        "choice": "normal",
+                        "confidence": 0.9,
+                        "probabilities": {"normal": 0.9},
+                    },
+                }
+            return JSONResponse(
+                {
+                    "model": model,
+                    "answers": answers,
+                    "usage": {"input_tokens": 10, "output_tokens": 1},
+                }
+            )
 
         return app
 

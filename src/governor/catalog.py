@@ -30,6 +30,7 @@ class DeclaredCapabilities(BaseModel):
     reasoning: bool = False
     pdf: bool = False
     search: bool = False
+    image_output: bool = Field(False, alias="imageOutput")
     context_window: int = Field(0, alias="contextWindow")
     max_output: int = Field(0, alias="maxOutput")
     thinking_format: str | None = Field(None, alias="thinkingFormat")
@@ -110,6 +111,13 @@ def parse_models(payload: dict[str, Any], cfg: CatalogConfig) -> list[UpstreamMo
     for raw in payload.get("data", []):
         m = UpstreamModel.model_validate(raw)
         m.cls = classify(raw, cfg)
+        capabilities = raw.get("capabilities")
+        if (
+            isinstance(capabilities, dict)
+            and capabilities.get("imageOutput") is True
+            and m.cls == "special"
+        ):
+            m.cls = "chat"
         m.tier = tier_of(m.id, cfg)
         m.provider = provider_of(m.id) or m.owned_by
         m.family = family_of(m.id)
@@ -122,6 +130,10 @@ def candidates_for(models: Iterable[UpstreamModel], profile: ProfileConfig) -> l
     req = profile.requires
     res = []
     for m in models:
+        if getattr(req, "systemone", False):
+            if m.cls == "decision":
+                res.append(m)
+            continue
         if m.cls != "chat":
             continue
         if not profile.allow_paid and m.tier == "paid":
@@ -129,6 +141,8 @@ def candidates_for(models: Iterable[UpstreamModel], profile: ProfileConfig) -> l
         if req.tools and not m.capabilities.tools:
             continue
         if req.vision and not m.capabilities.vision:
+            continue
+        if getattr(req, "text2image", False) and not m.capabilities.image_output:
             continue
         if m.context < req.min_context:
             continue

@@ -188,6 +188,58 @@ async def test_cached_decision_applies_current_feature_overrides(
     assert cached.task_type == "agentic"
 
 
+async def test_run_native_accepts_custom_questions_and_chains_models(
+    cfg: GovernorConfig,
+) -> None:
+    calls: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        model = str(body["model"])
+        calls.append(model)
+        if model == "oc/jev-1.13-free":
+            return httpx.Response(400, json={"error": "unsupported"})
+        return httpx.Response(
+            200,
+            json={
+                "model": model,
+                "answers": {
+                    "sentiment": {
+                        "choice": "positive",
+                        "confidence": 0.9,
+                        "probabilities": {"positive": 0.9},
+                    }
+                },
+                "usage": {"input_tokens": 10, "output_tokens": 1},
+            },
+        )
+
+    client = SystemOneDecisionClient(
+        cfg,
+        secrets=Secrets(upstream_api_key="injected-key"),
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        result = await client.run_native(
+            state="A positive test",
+            questions={
+                "sentiment": {
+                    "type": "choice",
+                    "instructions": "Choose sentiment",
+                    "criteria": {"positive": "positive", "negative": "negative"},
+                }
+            },
+            models=["oc/jev-1.13-free", "openrouter/typesafe/jev-1.13"],
+        )
+    finally:
+        await client.aclose()
+
+    assert calls == ["oc/jev-1.13-free", "openrouter/typesafe/jev-1.13"]
+    assert result.model_id == "openrouter/typesafe/jev-1.13"
+    assert result.payload is not None
+    assert result.payload["answers"]["sentiment"]["choice"] == "positive"
+
+
 async def test_decision_client_uses_injected_upstream_api_key(
     cfg: GovernorConfig,
 ) -> None:

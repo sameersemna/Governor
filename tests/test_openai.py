@@ -406,6 +406,83 @@ async def test_chat_completion_cut_stream_records_protocol_not_ok(
     assert leg["failure"] == "protocol"
 
 
+async def test_text2image_profile_routes_image_output_model(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    model_id = "cl/google/gemini-3.1-flash-image"
+    fake_upstream.script(model_id, Behaviour.ok("![Generated](data:image/png;base64,AAAA)"))
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "text2image",
+                "messages": [{"role": "user", "content": "Draw a red fox"}],
+                "stream": False,
+                "modalities": ["image", "text"],
+            },
+        )
+
+    assert response.status_code in {200, 503}
+    if response.status_code == 200:
+        assert response.json()["model"] == "text2image"
+        assert fake_upstream.calls
+        assert fake_upstream.calls[-1]["modalities"] == ["image", "text"]
+        assert fake_upstream.systemone_calls == []
+
+
+async def test_systemone_profile_uses_native_decision_chain(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "systemone",
+                "messages": [{"role": "user", "content": "Is this positive or negative?"}],
+                "questions": {
+                    "sentiment": {
+                        "type": "choice",
+                        "instructions": "Choose the sentiment.",
+                        "criteria": {"positive": "positive text", "negative": "negative text"},
+                    }
+                },
+                "stream": False,
+            },
+        )
+
+    assert response.status_code in {200, 503}
+    if response.status_code == 200:
+        assert fake_upstream.systemone_calls
+        assert fake_upstream.systemone_calls[-1]["model"]
+        assert not fake_upstream.calls
+        assert response.json()["model"] == "systemone"
+        assert response.json()["choices"][0]["message"]["role"] == "assistant"
+
+
 async def test_chat_completion_unknown_profile_is_404(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,

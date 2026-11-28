@@ -46,7 +46,7 @@ async def test_models_endpoint_lists_profiles(
             r = await c.get("/v1/models")
             assert r.status_code == 200
             ids = [m["id"] for m in r.json()["data"]]
-            assert ids == ["coder", "coder-high", "vision"]
+            assert ids == ["coder", "coder-high", "vision", "text2image", "systemone"]
 
             h = await c.get("/healthz")
             assert h.json()["catalog_size"] == 625
@@ -76,4 +76,6 @@ async def test_lifespan_keeps_profiles_when_catalog_upstream_is_down(
                 "coder",
                 "coder-high",
                 "vision",
+                "text2image",
+                "systemone",
             ]

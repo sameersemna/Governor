@@ -49,6 +49,16 @@ class Decision:
     timeout: bool = False
 
 
+@dataclass(frozen=True)
+class NativeSystemOneResult:
+    model_id: str
+    payload: dict[str, Any] | None = None
+    attempted_models: tuple[str, ...] = ()
+    attempt_outcomes: tuple[tuple[str, str], ...] = ()
+    duration_ms: int = 0
+    timeout: bool = False
+
+
 # The typed questions sent to the decision model (one prefill, one answer each).
 QUESTIONS: dict[str, list[str]] = {
     "task_type": list(TaskType.__args__),  # type: ignore[attr-defined]
@@ -275,6 +285,86 @@ class SystemOneDecisionClient:
             complexity=complexity,
             confidence=native.confidence,
             source=native.source,
+        )
+
+    async def run_native(
+        self,
+        *,
+        state: str,
+        questions: dict[str, Any],
+        models: list[str] | None = None,
+    ) -> NativeSystemOneResult:
+        """Run native typed questions across the configured/available System One chain."""
+        deadline_s = self.cfg.decision.timeout_ms / 1000
+        started = time.monotonic()
+        attempted_models: list[str] = []
+        attempt_outcomes: list[tuple[str, str]] = []
+        timed_out = False
+        chain = list(models or self.cfg.decision.chain)
+        try:
+            async with asyncio.timeout(deadline_s):
+                for model in chain:
+                    elapsed = time.monotonic() - started
+                    remaining = deadline_s - elapsed
+                    if remaining <= 0:
+                        break
+                    attempted_models.append(model)
+                    try:
+                        response = await self._http.post(
+                            "systemone",
+                            json={
+                                "model": model,
+                                "state": state,
+                                "questions": questions,
+                            },
+                            timeout=remaining,
+                        )
+                    except (TimeoutError, httpx.TimeoutException):
+                        attempt_outcomes.append((model, "timeout"))
+                        timed_out = True
+                        continue
+                    except httpx.HTTPError:
+                        attempt_outcomes.append((model, "network"))
+                        continue
+                    if response.status_code >= 400:
+                        attempt_outcomes.append((model, f"http_{response.status_code}"))
+                        continue
+                    try:
+                        payload = response.json()
+                    except (ValueError, json.JSONDecodeError):
+                        attempt_outcomes.append((model, "parse_error"))
+                        continue
+                    if not isinstance(payload, dict):
+                        attempt_outcomes.append((model, "invalid_payload"))
+                        continue
+                    result_payload = payload.get("result")
+                    if isinstance(result_payload, dict):
+                        payload = result_payload
+                    if not isinstance(payload.get("answers"), dict):
+                        attempt_outcomes.append((model, "invalid_decision"))
+                        continue
+                    attempt_outcomes.append((model, "success"))
+                    return NativeSystemOneResult(
+                        model_id=model,
+                        payload=payload,
+                        attempted_models=tuple(attempted_models),
+                        attempt_outcomes=tuple(attempt_outcomes),
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                        timeout=False,
+                    )
+        except TimeoutError:
+            timed_out = True
+            for model in attempted_models:
+                if not any(attempt_model == model for attempt_model, _ in attempt_outcomes):
+                    attempt_outcomes.append((model, "timeout"))
+
+        return NativeSystemOneResult(
+            model_id="",
+            payload=None,
+            attempted_models=tuple(attempted_models),
+            attempt_outcomes=tuple(attempt_outcomes),
+            duration_ms=int((time.monotonic() - started) * 1000),
+            timeout=timed_out,
         )
 
     async def decide(self, features: RequestFeatures) -> Decision:

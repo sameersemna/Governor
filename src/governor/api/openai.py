@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 import time
 import uuid
@@ -14,7 +15,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from governor.catalog import UpstreamModel
 from governor.errors import FailureClass
-from governor.health import apply_time_transition, is_routable
+from governor.health import apply_time_transition, is_routable, on_failure, on_success
 from governor.router.decision import heuristic_decide
 from governor.router.experiments import canary_is_enabled
 from governor.router.features import extract
@@ -124,21 +125,299 @@ async def chat_completions(
             },
         )
 
+    catalog: list[UpstreamModel] = state.catalog
+
     headers = {
         "x-governor-session": x_governor_session or "",
         "x-governor-effort": x_governor_effort or "",
     }
     features = extract(profile, body, headers)
+    if profile == "systemone":
+        custom_questions = body.get("questions")
+        if isinstance(custom_questions, dict):
+            questions = custom_questions
+        else:
+            questions = {
+                "task_type": {
+                    "type": "choice",
+                    "instructions": "Which task type best describes the request?",
+                    "criteria": {
+                        "chat": "explanation or general question",
+                        "code_gen": "write new code",
+                        "code_edit": "modify or refactor existing code",
+                        "debug": "diagnose an error or failing test",
+                        "review": "critique a diff or code",
+                        "agentic": "use tools or perform a workflow",
+                        "vision_ui": "understand UI screenshot",
+                        "vision_diagram": "understand architecture or chart",
+                        "vision_ocr": "read text in an image",
+                    },
+                },
+                "complexity": {
+                    "type": "choice",
+                    "instructions": "How complex is the request?",
+                    "criteria": {
+                        "trivial": "simple or direct",
+                        "normal": "moderate implementation",
+                        "hard": "hard debugging or deep reasoning",
+                    },
+                },
+            }
+        now = time.time()
+        decision_models = [
+            model_id
+            for model_id in cfg.decision.chain
+            if any(model.id == model_id and model.cls == "decision" for model in catalog)
+        ]
+        for model in catalog:
+            if model.cls == "decision" and model.id not in decision_models:
+                decision_models.append(model.id)
+        routable_models: list[str] = []
+        for model_id in decision_models:
+            health = await state.health_store.get(model_id)
+            effective = apply_time_transition(health, now)
+            if is_routable(effective, now):
+                routable_models.append(model_id)
+        if not routable_models:
+            route_id = str(uuid.uuid4())
+            state.route_legs[route_id] = [
+                {
+                    "leg_role": "primary",
+                    "profile": profile,
+                    "model_id": "",
+                    "status": "no_candidates",
+                    "ok": False,
+                    "attempt": 0,
+                    "failure": "no_candidates",
+                }
+            ]
+            state.route_decisions[route_id] = {
+                "created_at": time.time(),
+                "mode": "systemone",
+                "task_type": "chat",
+                "complexity": "normal",
+                "confidence": 1.0,
+                "source": "native-systemone",
+                "attempted_models": [],
+                "attempt_outcomes": [],
+                "timeout": False,
+                "score_source": "native",
+                "reason": "no routable System One decision models",
+            }
+            await _persist_route_trace(
+                state,
+                route_id=route_id,
+                profile=profile,
+                status="no_candidates",
+                primary_model="",
+            )
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": {
+                        "message": "No healthy System One decision model satisfies the request",
+                        "type": "no_candidates",
+                        "code": "no_candidates",
+                    }
+                },
+                headers={
+                    "x-governor-route-id": route_id,
+                    "x-governor-fallbacks": "0",
+                    "x-governor-reason": "no routable System One decision models",
+                },
+            )
+        native_result = await state.decision_client.run_native(
+            state=features.last_user_text,
+            questions=questions,
+            models=routable_models,
+        )
+        route_id = str(uuid.uuid4())
+        state.route_legs[route_id] = []
+        state.route_decisions[route_id] = {
+            "created_at": time.time(),
+            "mode": "systemone",
+            "task_type": "native_systemone",
+            "complexity": "normal",
+            "confidence": 1.0,
+            "source": native_result.model_id or "native-systemone",
+            "cache_hit": False,
+            "duration_ms": native_result.duration_ms,
+            "attempted_models": list(native_result.attempted_models),
+            "attempt_outcomes": [
+                {"model": model, "outcome": outcome}
+                for model, outcome in native_result.attempt_outcomes
+            ],
+            "timeout": native_result.timeout,
+            "score_source": "native",
+            "reason": "native System One model",
+        }
+        for model_id, outcome in native_result.attempt_outcomes:
+            health = await state.health_store.get(model_id)
+            if outcome == "success":
+                await state.health_store.set(on_success(health, now))
+            elif outcome == "timeout":
+                await state.health_store.set(
+                    on_failure(
+                        health,
+                        FailureClass.TIMEOUT,
+                        now,
+                        threshold=cfg.health.circuit.failure_threshold,
+                        open_for_s=cfg.health.circuit.open_for_s,
+                        cooldown_s=cfg.health.quota_cooldown_default_s,
+                        dead_recheck_s=cfg.health.dead_recheck_s,
+                    )
+                )
+            elif outcome.startswith("http_429"):
+                await state.health_store.set(
+                    on_failure(
+                        health,
+                        FailureClass.QUOTA,
+                        now,
+                        threshold=cfg.health.circuit.failure_threshold,
+                        open_for_s=cfg.health.circuit.open_for_s,
+                        cooldown_s=cfg.health.quota_cooldown_default_s,
+                        dead_recheck_s=cfg.health.dead_recheck_s,
+                    )
+                )
+        if native_result.payload is None:
+            state.route_legs[route_id].append(
+                {
+                    "leg_role": "primary",
+                    "profile": profile,
+                    "model_id": "",
+                    "status": "upstream_failed",
+                    "ok": False,
+                    "attempt": 1,
+                    "failure": "systemone_failed",
+                }
+            )
+            await _persist_route_trace(
+                state,
+                route_id=route_id,
+                profile=profile,
+                status="upstream_failed",
+                primary_model="",
+            )
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": {
+                        "message": "All System One decision models failed",
+                        "type": "upstream_failed",
+                        "code": "upstream_failed",
+                    }
+                },
+                headers={
+                    "x-governor-route-id": route_id,
+                    "x-governor-fallbacks": "0",
+                    "x-governor-reason": "System One chain failed",
+                },
+            )
+        answers = native_result.payload.get("answers")
+        answer_text = json.dumps(
+            answers if isinstance(answers, dict) else native_result.payload,
+            sort_keys=True,
+        )
+        state.route_legs[route_id].append(
+            {
+                "leg_role": "primary",
+                "profile": profile,
+                "model_id": native_result.model_id,
+                "status": "ok",
+                "ok": True,
+                "attempt": len(native_result.attempted_models),
+                "failure": None,
+            }
+        )
+        await state.telemetry.enqueue(
+            RequestLeg(
+                route_id=route_id,
+                profile=profile,
+                model_id=native_result.model_id,
+                leg_role="primary",
+                pattern="single",
+                stream=bool(body.get("stream")),
+                ok=True,
+                task_type="native_systemone",
+                complexity="normal",
+                decision_source=native_result.model_id,
+                session_key=features.session_key,
+            )
+        )
+        await _persist_route_trace(
+            state,
+            route_id=route_id,
+            profile=profile,
+            status="ok",
+            primary_model=native_result.model_id,
+        )
+        headers = {
+            "x-governor-model": native_result.model_id,
+            "x-governor-route-id": route_id,
+            "x-governor-fallbacks": str(max(0, len(native_result.attempted_models) - 1)),
+            "x-governor-reason": "native System One model",
+        }
+        if body.get("stream") is True:
+            chunk = json.dumps(
+                {
+                    "id": "chatcmpl-governor",
+                    "object": "chat.completion.chunk",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"content": answer_text},
+                            "finish_reason": None,
+                        }
+                    ],
+                }
+            )
+            final = json.dumps(
+                {
+                    "id": "chatcmpl-governor",
+                    "object": "chat.completion.chunk",
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                }
+            )
+            return StreamingResponse(
+                iter(
+                    [
+                        f"data: {chunk}\n\n".encode(),
+                        f"data: {final}\n\n".encode(),
+                        b"data: [DONE]\n\n",
+                    ]
+                ),
+                status_code=200,
+                media_type="text/event-stream",
+                headers=headers,
+            )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "id": "chatcmpl-governor",
+                "object": "chat.completion",
+                "model": "systemone",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": answer_text},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "systemone": native_result.payload,
+            },
+            headers=headers,
+        )
     previous_route = await state.retry_tracker.check(
         features.session_key,
         features.last_user_text,
     )
     client_retry = previous_route is not None
-    if cfg.decision.enabled:
+    if profile == "text2image":
+        decision = heuristic_decide(features, cfg.decision)
+    elif cfg.decision.enabled:
         decision = await state.decision_client.decide(features)
     else:
         decision = heuristic_decide(features, cfg.decision)
-    catalog: list[UpstreamModel] = state.catalog
     health_states = {model.id: await state.health_store.get(model.id) for model in catalog}
     now = time.time()
     pinned_model = await state.pin_store.get(features.session_key)
@@ -270,16 +549,22 @@ async def chat_completions(
             if forced is not None
             else False
         )
+        forced_image_output = forced.capabilities.image_output if forced is not None else False
         required_tokens = int(
             features.est_prompt_tokens * cfg.routing.context_safety_margin
             + (features.max_tokens or 0)
         )
         forced_invalid = (
             forced is None
-            or forced.cls != "chat"
+            or (
+                forced.cls != "chat"
+                and not (cfg.profiles[profile].requires.systemone and forced.cls == "decision")
+            )
             or (forced.tier == "paid" and not cfg.profiles[profile].allow_paid)
             or (cfg.profiles[profile].requires.tools and not forced_tools)
             or (cfg.profiles[profile].requires.vision and not forced_vision)
+            or (cfg.profiles[profile].requires.text2image and not forced_image_output)
+            or (cfg.profiles[profile].requires.systemone and forced.cls != "decision")
             or (features.has_images and not forced_vision)
             or (features.has_tools and not forced_tools)
             or (forced.context and forced.context < required_tokens)
@@ -387,6 +672,9 @@ async def chat_completions(
     fallbacks = [] if x_governor_model else route.fallbacks
     upstream_body = dict(body)
     upstream_body["model"] = primary
+    if profile == "text2image":
+        upstream_body["stream"] = False
+        upstream_body["modalities"] = ["image", "text"]
     if not x_governor_model and route.pattern == "cascade":
         drafter = route.primary
         escalator = route.fallbacks[0] if route.fallbacks else drafter

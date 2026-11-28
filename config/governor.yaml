@@ -69,6 +69,20 @@ profiles:
     allow_paid: false
     reasoning_effort: medium
     weights: { quality: 0.50, reliability: 0.25, latency: 0.15, cost: 0.10 }
+  text2image:
+    description: Text-to-image generation routed across image-output models.
+    requires: { text2image: true }
+    pattern: single
+    allow_paid: true
+    reasoning_effort: medium
+    weights: { quality: 0.60, reliability: 0.20, latency: 0.10, cost: 0.10 }
+  systemone:
+    description: Native System One routing across Jev/Clef decision models.
+    requires: { systemone: true }
+    pattern: single
+    allow_paid: false
+    reasoning_effort: null
+    weights: { quality: 0.50, reliability: 0.30, latency: 0.20, cost: 0.00 }
 
 # Hand-set priors (0..1) for quality per profile. Applied by fnmatch on model id.
 # These only seed the ranking; evals and live telemetry take over as data arrives.
@@ -92,6 +106,17 @@ priors:
     '*kimi-k3*': 0.82
     '*nemotron-3.5-super-vl*': 0.75
     '*mistral-small-3.1*': 0.60
+    '*': 0.50
+  text2image:
+    '*gemini-3.1*image*': 0.90
+    '*gemini-3-pro-image*': 0.92
+    '*gpt-5.4-image*': 0.88
+    '*gpt-5-image*': 0.85
+    '*gemini-2.5-flash-image*': 0.82
+    '*': 0.50
+  systemone:
+    '*jev*': 0.90
+    '*clef*': 0.85
     '*': 0.50
 
 # ---------------------------------------------------------------------------

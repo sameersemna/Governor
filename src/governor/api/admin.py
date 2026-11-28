@@ -1175,6 +1175,11 @@ body {
 }
 .stream-control { display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px; }
 .stream-control input { accent-color:var(--blue); }
+.chat-profile-options { display:grid;gap:6px;border:1px solid var(--border);border-radius:9px;padding:8px 10px;background:rgba(148,163,184,.04); }
+.chat-profile-options[hidden],.chat-image-preview[hidden] { display:none; }
+.chat-profile-options textarea { min-height:74px;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px; }
+.chat-image-preview { display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px; }
+.chat-image-preview img { width:100%;max-height:360px;object-fit:contain;border:1px solid var(--border);border-radius:10px;background:#090d18; }
 .chat-input-row { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end; }
 .chat-textarea {
   min-height:74px;resize:vertical;border:1px solid var(--border);border-radius:10px;
@@ -1254,6 +1259,8 @@ canvas { width:100%!important;height:100%!important; }
 @media (max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.middle,.bottom{grid-template-columns:1fr}.config-grid{grid-template-columns:1fr}.profile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.decision-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.decision-flow{grid-template-columns:repeat(3,minmax(0,1fr))}.decision-flow .decision-arrow{display:none}}
 @media (max-width:760px){.shell{grid-template-columns:1fr}.sidebar{position:relative;height:auto;display:block}.nav{display:grid;grid-template-columns:repeat(3,1fr);max-height:none;overflow:visible;padding-bottom:0}.nav-label{display:none}.sidebar-foot{display:none}.main{padding:18px}.kpis{grid-template-columns:1fr 1fr}.card{overflow:hidden}.toolbar{align-items:flex-start}.toolbar-actions{flex-wrap:wrap}.profile-grid{grid-template-columns:1fr}.metric-grid{grid-template-columns:1fr}.decision-grid{grid-template-columns:1fr 1fr}.decision-flow{grid-template-columns:1fr}.decision-breakdown{grid-template-columns:1fr}.chat-layout{grid-template-columns:1fr}.chat-meta{order:-1}.chat-panel{height:calc(100vh - 280px)}.topbar{gap:12px}.time-window{display:none}}
 @media (max-width:480px){.kpis{grid-template-columns:1fr}.topbar{align-items:flex-start}.nav{grid-template-columns:repeat(2,1fr)}.toolbar{flex-direction:column}.search{width:100%}.detail-grid{grid-template-columns:1fr}.detail-drawer{width:100vw}.live{display:none}.chat-layout{min-height:0}.chat-meta{display:none}.chat-panel{height:calc(100vh - 240px)}.chat-input-row{grid-template-columns:minmax(0,1fr) 74px}.send-button{min-width:74px}}
+@media (max-width:760px){body.chat-active .sidebar{position:sticky;top:0;z-index:12;height:64px;padding:8px 12px;align-items:center}body.chat-active .brand{display:none}body.chat-active .sidebar-foot{display:none}body.chat-active .topbar{display:none}body.chat-active .nav{grid-template-columns:repeat(4,minmax(0,1fr));width:100%;padding:0}body.chat-active .nav button{padding:8px 4px;text-align:center;font-size:11px;white-space:nowrap}body.chat-active .nav button .nav-icon{display:none}body.chat-active .main{padding:8px 12px 12px}body.chat-active .chat-layout{height:calc(100dvh - 84px);min-height:0}body.chat-active .chat-panel{height:100%}body.chat-active .chat-messages{min-height:0}body.chat-active .chat-composer{padding-top:8px}}
+@media (max-width:480px){body.chat-active .chat-panel{height:calc(100dvh - 84px)}body.chat-active .chat-profile-options{padding:6px 8px}}
 </style>
 </head>
 <body>
@@ -1385,7 +1392,7 @@ canvas { width:100%!important;height:100%!important; }
     <div class="chat-layout">
       <article class="card chat-panel">
         <div class="chat-messages" id="chat-messages" aria-live="polite" aria-label="Chat transcript">
-          <div class="chat-empty" id="chat-empty"><strong>Test a Governor profile</strong>Choose coder, coder-high, or vision and send a prompt.</div>
+          <div class="chat-empty" id="chat-empty"><strong>Test a Governor profile</strong>Choose coder, coder-high, vision, text2image, or systemone and send a prompt.</div>
         </div>
         <div class="chat-composer">
           <div class="chat-toolbar">
@@ -1397,6 +1404,14 @@ canvas { width:100%!important;height:100%!important; }
             </label>
             <label class="stream-control"><input id="chat-stream-toggle" type="checkbox" checked> Stream</label>
           </div>
+          <div class="chat-profile-options" id="chat-systemone-panel" hidden>
+            <label for="chat-systemone-questions" class="muted">System One questions (JSON)</label>
+            <textarea class="chat-textarea" id="chat-systemone-questions" rows="3" aria-label="System One questions JSON">{"sentiment":{"type":"choice","instructions":"Choose the sentiment.","criteria":{"positive":"positive text","negative":"negative text"}}}</textarea>
+          </div>
+          <div class="chat-profile-options" id="chat-text2image-panel" hidden>
+            <span class="muted">Text-to-image · image output models · generated previews</span>
+          </div>
+          <div class="chat-image-preview" id="chat-image-preview" hidden aria-label="Generated image preview"></div>
           <div class="chat-input-row">
             <textarea class="chat-textarea" id="chat-prompt" rows="2" placeholder="Message a Governor profile..." aria-label="Chat prompt"></textarea>
             <button class="send-button" id="chat-send" type="button">Send</button>
@@ -1906,10 +1921,73 @@ async function loadChatModels(){
     }
     select.value=chatProfile;
     document.getElementById("chat-profile-value").textContent=chatProfile;
+    updateChatProfileUI();
     chatModelsLoaded=true;
   }catch(e){
     chatModelsLoaded=false;
   }
+}
+function updateChatProfileUI(){
+  const systemone=chatProfile==="systemone";
+  const text2image=chatProfile==="text2image";
+  const systemonePanel=document.getElementById("chat-systemone-panel");
+  const text2imagePanel=document.getElementById("chat-text2image-panel");
+  const stream=document.getElementById("chat-stream-toggle");
+  const prompt=document.getElementById("chat-prompt");
+  if(systemonePanel)systemonePanel.hidden=!systemone;
+  if(text2imagePanel)text2imagePanel.hidden=!text2image;
+  if(stream){
+    stream.checked=false;
+    stream.disabled=systemone||text2image;
+  }
+  if(prompt){
+    prompt.placeholder=systemone
+      ? "Describe the state/request to classify..."
+      : text2image
+      ? "Describe the image to generate..."
+      : "Message a Governor profile...";
+  }
+  document.getElementById("chat-profile-value").textContent=chatProfile;
+}
+function chatExtractImages(payload){
+  const images=[];
+  const seen=new Set();
+  const add=(value)=>{
+    if(typeof value==="string"&&(/^(data:image|https?:\\/\\/|\\/\\S)/.test(value)||value.includes(".png")||value.includes(".jpg")||value.includes(".jpeg")||value.includes(".webp"))){if(!seen.has(value)){seen.add(value);images.push(value);}}
+  };
+  const choices=payload?.choices;
+  if(Array.isArray(choices)){
+    for(const choice of choices){
+      const message=choice?.message||{};
+      if(Array.isArray(message.images)){
+        for(const image of message.images){
+          if(typeof image==="string")add(image);
+          else if(image?.image_url?.url)add(image.image_url.url);
+          else if(image?.url)add(image.url);
+        }
+      }
+      if(Array.isArray(message.content)){
+        for(const part of message.content){
+          if(typeof part==="string")add(part);
+          else if(part?.text)add(part.text);
+          else if(part?.image_url?.url)add(part.image_url.url);
+        }
+      }else if(typeof message.content==="string"){
+        add(message.content);
+        const markdown=[...message.content.matchAll(/!\\[[^\\]]*\\]\\(([^)]+)\\)/g)];
+        for(const match of markdown)add(match[1]);
+        const urls=[...message.content.matchAll(/https?:\\/\\/[^\\s"'<>]+/g)];
+        for(const match of urls)add(match[0].replace(/[),.;]+$/,""));
+      }
+    }
+  }
+  return images;
+}
+function chatRenderImages(images){
+  const preview=document.getElementById("chat-image-preview");
+  if(!preview)return;
+  preview.hidden=images.length===0;
+  preview.innerHTML=images.map(url=>`<img src="${escapeHtml(url)}" alt="Generated image" loading="lazy">`).join("");
 }
 function chatAppend(role,text,error=false){
   const empty=document.getElementById("chat-empty");
@@ -1952,7 +2030,30 @@ async function chatSend(){
   chatAppend("user",text);
   chatHistory.push({role:"user",content:text});
   prompt.value="";
-  const stream=document.getElementById("chat-stream-toggle").checked;
+  const stream=(
+    document.getElementById("chat-stream-toggle").checked
+    && chatProfile!=="text2image"
+    && chatProfile!=="systemone"
+  );
+  const body={model:chatProfile,messages:chatHistory,stream,max_tokens:512};
+  if(chatProfile==="text2image"){
+    body.modalities=["image","text"];
+    body.stream=false;
+  }
+  if(chatProfile==="systemone"){
+    body.stream=false;
+    const questionsText=document.getElementById("chat-systemone-questions")?.value||"";
+    try{
+      const parsed=JSON.parse(questionsText);
+      if(parsed&&typeof parsed==="object")body.questions=parsed;
+    }catch(e){
+      chatAppend("assistant","System One questions must be valid JSON.",true);
+      chatSending=false;
+      send.disabled=false;
+      send.textContent="Send";
+      return;
+    }
+  }
   document.getElementById("chat-status").textContent="Routing...";
   document.getElementById("chat-upstream-model").textContent="Resolving";
   document.getElementById("chat-route-id").textContent="Resolving";
@@ -1960,7 +2061,7 @@ async function chatSend(){
     const response=await fetch("/v1/chat/completions",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:chatProfile,messages:chatHistory,stream,max_tokens:512})
+      body:JSON.stringify(body)
     });
     chatSetMetadata(response);
     if(!response.ok){
@@ -1974,6 +2075,7 @@ async function chatSend(){
     }
     if(!stream){
       const payload=await response.json();
+      chatRenderImages(chatExtractImages(payload));
       const message=payload.choices?.[0]?.message?.content??payload.choices?.[0]?.text??"[No text content]";
       chatAppend("assistant",message);
       chatHistory.push({role:"assistant",content:message});
@@ -2135,6 +2237,7 @@ async function renderDecisions(){
 }
 function activateTab(tab){
   if(!tabMeta[tab])tab="overview";
+  document.body.classList.toggle("chat-active", tab === "chat");
   document.querySelectorAll(".nav button").forEach(button=>{
     const active=button.dataset.tab===tab;
     button.classList.toggle("active",active);
@@ -2215,6 +2318,7 @@ document.getElementById("decision-trace-table").addEventListener("click",event=>
 document.getElementById("chat-model-select").addEventListener("change",event=>{
   chatProfile=event.target.value||"coder";
   document.getElementById("chat-profile-value").textContent=chatProfile;
+  updateChatProfileUI();
 });
 document.getElementById("chat-send").addEventListener("click",chatSend);
 document.getElementById("chat-prompt").addEventListener("keydown",event=>{

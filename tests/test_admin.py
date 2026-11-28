@@ -191,7 +191,13 @@ async def test_admin_route_list_and_safe_config(
     assert decisions.json()["sources"]["oc/jev-1.13-free"] == 1
     assert decisions.json()["task_types"]["debug"] == 1
     assert config.status_code == 200
-    assert set(config.json()["profiles"]) == {"coder", "coder-high", "vision"}
+    assert set(config.json()["profiles"]) == {
+        "coder",
+        "coder-high",
+        "vision",
+        "text2image",
+        "systemone",
+    }
     assert "api_keys" not in config.json()
     assert "database_url" not in config.json()
 

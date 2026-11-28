@@ -6,13 +6,19 @@ is set; otherwise open (LAN only).
 ## OpenAI-compatible
 
 ### `GET /v1/models`
-Returns the configured profiles (`coder`, `coder-high`, `vision`) with `owned_by: governor`.
+Returns the configured profiles (`coder`, `coder-high`, `vision`, `text2image`,
+`systemone`) with `owned_by: governor`.
 
 ### `POST /v1/chat/completions`
 Standard body. `model` must be a profile name (also accepted: `governor/<profile>`).
 Passed through unchanged: `messages`, `tools`, `tool_choice`, `response_format`,
 `temperature`, `top_p`, `max_tokens`, `stop`, `stream`, `stream_options`, `reasoning_effort`
 (filtered per model support), `user`. Unknown fields are passed through.
+
+The `text2image` profile forwards image/text modalities and renders returned image URLs or
+data URLs in the Chat UI. The `systemone` profile accepts a JSON `questions` object and calls
+9Router's native System One endpoint; omitted questions fall back to the task/complexity
+questions described in the routing decision.
 
 Extra request headers (optional):
 
