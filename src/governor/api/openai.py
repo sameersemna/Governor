@@ -505,6 +505,7 @@ async def chat_completions(
             canary_reasoning = (
                 canary_model.capabilities.reasoning if canary_model is not None else False
             )
+            canary_pdf = canary_model.capabilities.pdf if canary_model is not None else False
             canary_valid = (
                 canary_model is not None
                 and canary_model.cls == "chat"
@@ -513,6 +514,7 @@ async def chat_completions(
                 and (not cfg.profiles[profile].requires.vision or canary_vision)
                 and (not cfg.profiles[profile].requires.search or canary_search)
                 and (not cfg.profiles[profile].requires.reasoning or canary_reasoning)
+                and (not cfg.profiles[profile].requires.pdf or canary_pdf)
                 and (not features.has_images or canary_vision)
                 and (not features.has_tools or canary_tools)
                 and (effective_canary_health is None or is_routable(effective_canary_health, now))
@@ -562,6 +564,7 @@ async def chat_completions(
         forced_image_output = forced.capabilities.image_output if forced is not None else False
         forced_search = forced.capabilities.search if forced is not None else False
         forced_reasoning = forced.capabilities.reasoning if forced is not None else False
+        forced_pdf = forced.capabilities.pdf if forced is not None else False
         required_tokens = int(
             features.est_prompt_tokens * cfg.routing.context_safety_margin
             + (features.max_tokens or 0)
@@ -579,6 +582,7 @@ async def chat_completions(
             or (cfg.profiles[profile].requires.systemone and forced.cls != "decision")
             or (cfg.profiles[profile].requires.search and not forced_search)
             or (cfg.profiles[profile].requires.reasoning and not forced_reasoning)
+            or (cfg.profiles[profile].requires.pdf and not forced_pdf)
             or (
                 cfg.profiles[profile].requires.min_context
                 and (

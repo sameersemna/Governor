@@ -13,6 +13,7 @@
 | `research` | Search-backed research and synthesis | search | single | no |
 | `long-context` | Large repositories, transcripts, and documents | ctx ≥ 1M | single | no |
 | `reasoning` | Mathematics, planning, and complex analysis | reasoning | single | no |
+| `document` | PDF extraction and document analysis | pdf | single | no |
 
 Clients may also pass `reasoning_effort` (or header `x-governor-effort`); Governor forwards
 it only to models whose `thinking_levels` include that value, otherwise the profile default
@@ -25,7 +26,8 @@ A model is a candidate only if **all** hold:
 1. catalog `cls == "chat"` and not `excluded`
 2. tier allowed by profile (`allow_paid`)
 3. profile requirements: tools / vision / min_context, using *verified* capability when
-   known, else *declared*
+   known, else *declared*. Capability profiles also require search, reasoning, or PDF
+   declarations where configured.
 4. request features: images ⇒ vision; tools ⇒ tools;
    `est_prompt_tokens * context_safety_margin + max_tokens ≤ context_window`
 5. health state is routable at `now` (§5)

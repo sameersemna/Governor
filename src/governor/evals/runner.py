@@ -368,7 +368,21 @@ class ReplayRunner:
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="governor-eval")
-    parser.add_argument("--profile", choices=["coder", "coder-high", "vision"])
+    parser.add_argument(
+        "--profile",
+        choices=[
+            "coder",
+            "coder-high",
+            "vision",
+            "text2image",
+            "systemone",
+            "agent",
+            "research",
+            "long-context",
+            "reasoning",
+            "document",
+        ],
+    )
     parser.add_argument("--models", nargs="*", default=None)
     parser.add_argument("--timeout-s", type=float)
     parser.add_argument("--answer-file", type=Path)

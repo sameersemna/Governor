@@ -15,7 +15,7 @@ flowchart LR
     PG[(PostgreSQL)]
     RD[(Redis)]
   end
-  CP -- "OpenAI API: model=coder|coder-high|vision" --> GOV
+  CP -- "OpenAI API: model=<Governor profile>" --> GOV
   GOV -- "OpenAI API: model=<exact upstream id>" --> NR
   NR --> P1[cl / gemini / nvidia / openrouter / kc / oc / cf / ollama / kimchi / ...]
   GOV --- RD
@@ -118,5 +118,6 @@ See `docs/adr/`:
 
 Docker Compose on **zidan** (next to 9Router, so upstream latency is loopback). Postgres and
 Redis are the existing instances on **latitude** (DB `governor`, Redis DB index 3). Port
-`20140`. Clients point at `http://zidan:20140/v1` with model `coder` / `coder-high` /
-`vision`. See `docs/OPERATIONS.md`.
+`20140`. Clients point at `http://zidan:20140/v1` with one of the public profiles:
+`coder`, `coder-high`, `vision`, `text2image`, `systemone`, `agent`, `research`,
+`long-context`, `reasoning`, or `document`. See `docs/OPERATIONS.md`.

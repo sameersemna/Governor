@@ -580,6 +580,51 @@ async def test_reasoning_profile_routes_reasoning_capable_chat_model(
         assert routed_model.tier == "free"
 
 
+async def test_document_profile_routes_pdf_capable_chat_model(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+    catalog: list[UpstreamModel],
+) -> None:
+    model_id = "gemini/gemini-4-argon"
+    fake_upstream.script(model_id, Behaviour.ok("Document extraction answer"))
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "document",
+                "messages": [
+                    {"role": "user", "content": "Extract the key terms from this document"}
+                ],
+                "stream": False,
+            },
+        )
+
+    assert response.status_code in {200, 503}
+    if response.status_code == 200:
+        assert response.json()["model"] == "document"
+        assert fake_upstream.calls
+        routed_model_id = fake_upstream.calls[-1]["model"]
+        routed_model = next(
+            (model for model in catalog if model.id == routed_model_id),
+            None,
+        )
+        assert routed_model is not None
+        assert routed_model.cls == "chat"
+        assert routed_model.capabilities.pdf
+        assert routed_model.tier == "free"
+
+
 async def test_text2image_profile_routes_image_output_model(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,

@@ -18,7 +18,7 @@ Rules for tasks:
 
 ```yaml
 id: py-fix-keyerror            # unique, equals filename stem
-profile: coder                 # coder | coder-high | vision
+profile: coder                 # any public profile listed in /v1/models
 task_type: debug               # see governor.router.decision.TaskType
 prompt: |                      # user message; system prompt is the shared one in runner
   ...

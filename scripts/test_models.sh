@@ -3,7 +3,7 @@ set -uo pipefail
 
 BASE_URL="${GOVERNOR_BASE_URL:-http://127.0.0.1:20140}"
 API_KEY="${GOVERNOR_API_KEY:-}"
-MODELS=(coder coder-high vision)
+MODELS=(coder coder-high vision text2image systemone agent research long-context reasoning document)
 TIMEOUT="${GOVERNOR_TEST_TIMEOUT:-180}"
 
 if [[ "$#" -gt 0 ]]; then
@@ -44,18 +44,28 @@ for MODEL in "${MODELS[@]}"; do
 
   RESPONSE_FILE=$(mktemp)
   HEADERS_FILE=$(mktemp)
+  if [[ "$MODEL" == "text2image" ]]; then
+    REQUEST_BODY=$(jq -nc \
+      --arg model "$MODEL" \
+      '{model:$model,messages:[{role:"user",content:"Draw a simple red circle"}],stream:false,max_tokens:1,modalities:["image","text"]}')
+  elif [[ "$MODEL" == "systemone" ]]; then
+    REQUEST_BODY=$(jq -nc \
+      --arg model "$MODEL" \
+      '{model:$model,messages:[{role:"user",content:"The patient is stable and improving"}],stream:false,max_tokens:1,questions:{sentiment:{type:"choice",instructions:"Choose the sentiment.",criteria:{positive:"positive or improving",negative:"negative or worsening",neutral:"neutral"}}}}')
+  else
+    REQUEST_BODY=$(jq -nc \
+      --arg model "$MODEL" \
+      --arg prompt "Reply with exactly: ${MODEL} ready" \
+      '{model:$model,messages:[{role:"user",content:$prompt}],stream:false,max_tokens:1}')
+  fi
+
   HTTP_STATUS=$(curl --silent --show-error --max-time "$TIMEOUT" \
     -D "$HEADERS_FILE" \
     -o "$RESPONSE_FILE" \
     -w "%{http_code}" \
     -H "Content-Type: application/json" \
     "${AUTH_ARGS[@]}" \
-    -d "{
-      \"model\":\"${MODEL}\",
-      \"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: ${MODEL} ready\"}],
-      \"stream\":false,
-      \"max_tokens\":1
-    }" \
+    -d "$REQUEST_BODY" \
     "${BASE_URL}/chat/completions")
 
   echo "HTTP ${HTTP_STATUS}"

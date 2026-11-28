@@ -55,8 +55,15 @@ capabilities and verifies tools/vision with probes (P2-T2). Things to watch:
 | Profile | Candidates | Distinct families |
 |---|---|---|
 | `coder` | 106 | 76 |
-| `coder-high` | 432 | 363 |
+| `coder-high` | 441 | 372 |
 | `vision` | 49 | 40 |
+| `text2image` | 9 | 9 |
+| `systemone` | 6 | 3 |
+| `agent` | 106 | 76 |
+| `research` | 15 | 15 |
+| `long-context` | 25 | 25 |
+| `reasoning` | 81 | 59 |
+| `document` | 10 | 10 |
 
 ### Same model, several providers (top families among chat models)
 
@@ -94,3 +101,8 @@ capabilities and verifies tools/vision with probes (P2-T2). Things to watch:
 - Decision models available: two Jev 1.13 routes (`oc/`, `openrouter/`) and four Clef
   routes (`ollama/`, `cf/`). P2-T1 verified that they use the native System One
   `/v1/systemone` endpoint rather than normal chat completions.
+- Capability pseudo-model pools are free-only chat routes:
+  `agent` requires tools, `research` requires search, `long-context` requires at least
+  1,048,576 context, `reasoning` requires declared reasoning, and `document` requires PDF
+  support. The snapshot-based static candidate counts are listed above; health and live
+  probes further reduce the usable pool per request.

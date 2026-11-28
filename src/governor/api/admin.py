@@ -848,6 +848,7 @@ async def safe_config(request: Request) -> dict[str, Any]:
                     "min_context": profile.requires.min_context,
                     "search": profile.requires.search,
                     "reasoning": profile.requires.reasoning,
+                    "pdf": profile.requires.pdf,
                 },
             }
             for name, profile in cfg.profiles.items()
@@ -1394,7 +1395,7 @@ canvas { width:100%!important;height:100%!important; }
     <div class="chat-layout">
       <article class="card chat-panel">
         <div class="chat-messages" id="chat-messages" aria-live="polite" aria-label="Chat transcript">
-          <div class="chat-empty" id="chat-empty"><strong>Test a Governor profile</strong>Choose coder, coder-high, vision, text2image, systemone, agent, research, or long-context and send a prompt.</div>
+          <div class="chat-empty" id="chat-empty"><strong>Test a Governor profile</strong>Choose coder, coder-high, vision, text2image, systemone, agent, research, long-context, reasoning, or document and send a prompt.</div>
         </div>
         <div class="chat-composer">
           <div class="chat-toolbar">
@@ -1424,6 +1425,9 @@ canvas { width:100%!important;height:100%!important; }
           </div>
           <div class="chat-profile-options" id="chat-reasoning-panel" hidden>
             <span class="muted">Reasoning · reasoning-capable chat models · math, planning, and analysis</span>
+          </div>
+          <div class="chat-profile-options" id="chat-document-panel" hidden>
+            <span class="muted">Document · PDF-capable chat models · extraction and document analysis</span>
           </div>
           <div class="chat-image-preview" id="chat-image-preview" hidden aria-label="Generated image preview"></div>
           <div class="chat-input-row">
@@ -1948,12 +1952,14 @@ function updateChatProfileUI(){
   const research=chatProfile==="research";
   const longContext=chatProfile==="long-context";
   const reasoning=chatProfile==="reasoning";
+  const document=chatProfile==="document";
   const systemonePanel=document.getElementById("chat-systemone-panel");
   const text2imagePanel=document.getElementById("chat-text2image-panel");
   const agentPanel=document.getElementById("chat-agent-panel");
   const researchPanel=document.getElementById("chat-research-panel");
   const longContextPanel=document.getElementById("chat-long-context-panel");
   const reasoningPanel=document.getElementById("chat-reasoning-panel");
+  const documentPanel=document.getElementById("chat-document-panel");
   const stream=document.getElementById("chat-stream-toggle");
   const prompt=document.getElementById("chat-prompt");
   if(systemonePanel)systemonePanel.hidden=!systemone;
@@ -1962,6 +1968,7 @@ function updateChatProfileUI(){
   if(researchPanel)researchPanel.hidden=!research;
   if(longContextPanel)longContextPanel.hidden=!longContext;
   if(reasoningPanel)reasoningPanel.hidden=!reasoning;
+  if(documentPanel)documentPanel.hidden=!document;
   if(stream){
     stream.checked=false;
     stream.disabled=systemone||text2image;
@@ -1979,6 +1986,8 @@ function updateChatProfileUI(){
       ? "Paste or describe the large context to analyze..."
       : reasoning
       ? "Describe the problem to solve step by step..."
+      : document
+      ? "Describe the document task or paste document context..."
       : "Message a Governor profile...";
   }
   document.getElementById("chat-profile-value").textContent=chatProfile;

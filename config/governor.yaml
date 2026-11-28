@@ -111,6 +111,13 @@ profiles:
     allow_paid: false
     reasoning_effort: high
     weights: { quality: 0.65, reliability: 0.20, latency: 0.10, cost: 0.05 }
+  document:
+    description: PDF document extraction and document-oriented analysis across chat models.
+    requires: { pdf: true }
+    pattern: single
+    allow_paid: false
+    reasoning_effort: medium
+    weights: { quality: 0.55, reliability: 0.25, latency: 0.10, cost: 0.10 }
 
 # Hand-set priors (0..1) for quality per profile. Applied by fnmatch on model id.
 # These only seed the ranking; evals and live telemetry take over as data arrives.
@@ -171,6 +178,12 @@ priors:
     '*gpt-oss*': 0.88
     '*qwen*': 0.84
     '*glm-5.3*': 0.82
+    '*': 0.50
+  document:
+    '*gemini*': 0.92
+    '*claude*': 0.90
+    '*mistral*': 0.82
+    '*muse-spark*': 0.78
     '*': 0.50
 
 # ---------------------------------------------------------------------------

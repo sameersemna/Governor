@@ -5,7 +5,7 @@
 ```bash
 make check
 ./scripts/test_models.sh
-GOVERNOR_BASE_URL=http://127.0.0.1:20140 ./scripts/test_models.sh coder coder-high vision
+GOVERNOR_BASE_URL=http://127.0.0.1:20140 ./scripts/test_models.sh
 GOVERNOR_SMOKE_BASE_URL=http://127.0.0.1:14407/v1 ./scripts/smoke.sh
 curl -fsS http://127.0.0.1:14407/healthz
 curl -fsS http://127.0.0.1:14407/v1/models | jq
@@ -34,7 +34,8 @@ curl -s http://zidan:20140/v1/models | jq
 
 ## Point clients at it
 
-- Base URL `http://zidan:20140/v1`, model `coder` / `coder-high` / `vision`
+- Base URL `http://zidan:20140/v1`; public models are `coder`, `coder-high`, `vision`,
+  `text2image`, `systemone`, `agent`, `research`, `long-context`, `reasoning`, and `document`
 - Kilo Code / Cline: OpenAI-compatible provider
 - GitHub Copilot (VS Code): add as a custom OpenAI-compatible model provider ("Bring your
   own model")
@@ -53,7 +54,7 @@ Use the sidebar to open dedicated views:
 - **Requests**: filterable memory/durable request history with route IDs and outcome details
 - **Metrics**: Prometheus-backed request, fallback, TTFT, and model-state metric breakdown
 - **Routes**: System One decision source, task type, complexity, cache/duration, chain attempts, and score source
-- **Chat**: test `coder`, `coder-high`, `vision`, `text2image`, `systemone`, `agent`, `research`, `long-context`, and `reasoning`; image profiles
+- **Chat**: test `coder`, `coder-high`, `vision`, `text2image`, `systemone`, `agent`, `research`, `long-context`, `reasoning`, and `document`; image profiles
   show generated previews and System One profiles expose JSON questions. The response panel
   shows the actual upstream 9Router model, route ID, fallbacks, and routing reason
 - **Settings**: read-only server, upstream, routing, health, decision, and profile configuration

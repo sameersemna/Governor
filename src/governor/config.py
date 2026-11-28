@@ -58,6 +58,7 @@ class Requirements(BaseModel):
     min_context: int = 0
     search: bool = False
     reasoning: bool = False
+    pdf: bool = False
     text2image: bool = False
     systemone: bool = False
 

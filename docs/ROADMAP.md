@@ -82,6 +82,8 @@ when individual upstream models are down.
 
 ## Later / ideas
 
+- [x] Capability pseudo-model profiles — `agent`, `research`, `long-context`, `reasoning`,
+  and `document` route only concrete free chat candidates matching their declared capabilities.
 - `/v1/responses` and Anthropic `/v1/messages` front-ends (Claude Code direct)
 - Real per-model prices → true cost score and a daily paid-spend budget cap
 - Embedding-based kNN router trained on own request_log + eval outcomes
