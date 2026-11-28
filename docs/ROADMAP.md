@@ -129,7 +129,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   with sample counts and confidence; version priors and policy weights.
 - [x] **P4-T12 Price/quota discovery** — reconcile prices, account quotas, metadata age,
   unknown values and spend caps.
-- [ ] **P4-T13 Self-healing profile controls** — maintenance/kill-switch/profile disablement
+- [x] **P4-T13 Self-healing profile controls** — maintenance/kill-switch/profile disablement
   inside policy bounds with last-known-good rollback.
 - [ ] **P4-T14 Secret lifecycle** — approved secret references, credential tests, safe
   rotation/revoke and rollback.

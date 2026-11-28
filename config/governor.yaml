@@ -300,6 +300,13 @@ scoring:
   unknown_paid_cost_score: 0.3
   verified_cost_reference_usd_per_million: 40
 
+controls:
+  maintenance: false
+  kill_switch: false
+  disabled_profiles: []
+  maximum_disabled_profiles: 3
+  rollback_cooldown_s: 300
+
 cost:
   price_metadata_max_age_s: 86400
   quota_metadata_max_age_s: 300

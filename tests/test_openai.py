@@ -221,6 +221,36 @@ async def test_chat_completion_shadow_route_keeps_static_routing(
         assert route.json()["decision"]["mode"] == "shadow"
 
 
+async def test_chat_completion_disabled_profile_returns_policy_503(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    app.state.gov.profile_control["disabled_profiles"] = ["coder"]
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Hello"}],
+                "stream": False,
+            },
+        )
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "profile_disabled"
+
+
 async def test_chat_completion_paid_force_is_blocked_without_verified_spend(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,
@@ -239,6 +269,12 @@ async def test_chat_completion_paid_force_is_blocked_without_verified_spend(
             base_url="http://governor",
         ) as client,
     ):
+        await app.state.gov.health_store.set(
+            ModelHealth(
+                model_id=paid_model,
+                state=HealthState.HEALTHY,
+            )
+        )
         response = await client.post(
             "/v1/chat/completions",
             json={

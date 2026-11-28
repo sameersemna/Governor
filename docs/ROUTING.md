@@ -102,6 +102,11 @@ The returned `Decision` is no longer advisory-only. It is passed into route sele
 - `route_integration: off` disables System One calls and uses deterministic heuristics.
 - `enabled: false` also bypasses the System One chain and uses heuristics.
 
+Maintenance, kill-switch and per-profile controls are checked before route selection.
+They return explicit 503 policy blocks and do not alter upstream health or the ranked
+fallback data. A cooldown-bounded rollback restores the last-known-good published
+configuration and clears runtime profile disables.
+
 Shadow mode is observation-only. Canary mode uses a deterministic session bucket and is
 enabled only after the configured minimum number of labeled outcomes; labeled HTTP success
 is excluded. Failure-rate rollback uses `canary_rollback_failure_rate` and

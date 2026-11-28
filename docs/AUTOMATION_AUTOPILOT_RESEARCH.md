@@ -194,6 +194,8 @@ promotion require explicit human ownership.
     - Maintenance mode, kill switches and profile-level disablement can be automatic inside
       policy bounds.
     - Use a last-known-good profile artifact and a bounded rollback.
+    - Implemented bounded disablement, maintenance and kill-switch 503 gates,
+      last-known-good config/profile restore and cooldown-controlled rollback.
 
 14. **Secret and credential lifecycle**
     - Resolve secret references from approved providers.

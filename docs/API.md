@@ -77,6 +77,12 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | POST | `/governor/experiments/canary/advance` | Advance only after labeled/exposure/failure guardrails |
 | POST | `/governor/experiments/shadow` | Enable observation-only shadow mode |
 | GET | `/governor/experiments/shadow/evidence` | Recent persisted off-path candidate evidence |
+| GET | `/governor/control/status` | Maintenance, kill switch, disabled profiles and last-known-good state |
+| POST | `/governor/control/maintenance` | Enable/disable maintenance mode |
+| POST | `/governor/control/kill-switch` | Enable/disable the global kill switch |
+| POST | `/governor/profiles/{profile}/disable` | Disable one public profile within policy bounds |
+| POST | `/governor/profiles/{profile}/enable` | Re-enable one public profile |
+| POST | `/governor/control/rollback` | Restore last-known-good configuration and profile controls |
 | POST | `/governor/experiments/rollback` | Roll back routing experiments to task scores |
 | GET | `/governor/upstream` | Upstream status, catalog size/time, class counts |
 | GET | `/governor/ui` | Live operations dashboard: overview, model inventory/detail, routes, requests, Prometheus metrics, Chat testing, and settings |

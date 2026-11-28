@@ -212,6 +212,14 @@ class ScoringConfig(BaseModel):
     verified_cost_reference_usd_per_million: float = Field(default=40.0, gt=0.0)
 
 
+class ProfileControlConfig(BaseModel):
+    maintenance: bool = False
+    kill_switch: bool = False
+    disabled_profiles: list[str] = Field(default_factory=list)
+    maximum_disabled_profiles: int = Field(default=3, ge=0)
+    rollback_cooldown_s: int = Field(default=300, ge=30)
+
+
 class CostConfig(BaseModel):
     price_metadata_max_age_s: int = Field(default=86400, ge=60)
     quota_metadata_max_age_s: int = Field(default=300, ge=60)
@@ -235,6 +243,7 @@ class GovernorConfig(BaseModel):
     alerts: AlertConfig = Field(default_factory=AlertConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
     cost: CostConfig = Field(default_factory=CostConfig)
+    controls: ProfileControlConfig = Field(default_factory=ProfileControlConfig)
 
 
 class Secrets(BaseSettings):
@@ -346,6 +355,17 @@ def validate_governor_config(raw: dict[str, Any]) -> tuple[str, ...]:
             issues.append("cost.daily_paid_spend_usd: must be positive when spend is approved")
         if not cfg.cost.paid_spend_approved_by.strip():
             issues.append("cost.paid_spend_approved_by: required for paid spend approval")
+    unknown_disabled_profiles = sorted(
+        profile_name
+        for profile_name in cfg.controls.disabled_profiles
+        if profile_name not in cfg.profiles
+    )
+    if unknown_disabled_profiles:
+        issues.append(
+            "controls.disabled_profiles: unknown profiles: " + ", ".join(unknown_disabled_profiles)
+        )
+    if len(set(cfg.controls.disabled_profiles)) > cfg.controls.maximum_disabled_profiles:
+        issues.append("controls.disabled_profiles: exceeds maximum_disabled_profiles")
     canary_stages = cfg.decision.canary_stages
     if (
         not canary_stages

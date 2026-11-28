@@ -384,6 +384,45 @@ async def test_admin_experiment_controls_report_safe_canary_defaults(
     assert evidence.json()["count"] == 0
 
 
+async def test_admin_profile_controls_disable_maintenance_and_rollback(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        disabled = await client.post(
+            "/governor/profiles/coder/disable",
+            json={"reason": "health regression"},
+        )
+        maintenance = await client.post(
+            "/governor/control/maintenance",
+            json={"enabled": True, "reason": "planned failover"},
+        )
+        status = await client.get("/governor/control/status")
+        rollback = await client.post("/governor/control/rollback")
+
+    assert disabled.status_code == 200
+    assert disabled.json()["disabled"] is True
+    assert maintenance.status_code == 200
+    assert maintenance.json()["maintenance"] is True
+    assert status.status_code == 200
+    assert "coder" in status.json()["disabled_profiles"]
+    assert status.json()["maintenance"] is True
+    assert rollback.status_code == 200
+    assert rollback.json()["maintenance"] is False
+    assert rollback.json()["disabled_profiles"] == []
+
+
 async def test_admin_replay_is_bounded_and_returns_status(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,

@@ -26,6 +26,7 @@ from governor.pricing import (
     price_is_fresh,
     spend_cap_allows,
 )
+from governor.profile_controls import profile_control_block_reason
 from governor.router.decision import heuristic_decide
 from governor.router.experiments import canary_is_enabled, shadow_should_sample
 from governor.router.features import extract
@@ -318,6 +319,29 @@ async def chat_completions(
             status_code=404,
             content={
                 "error": {"message": f"Unknown model: {profile}", "type": "invalid_request_error"}
+            },
+        )
+
+    control = getattr(state, "profile_control", {})
+    block_reason = profile_control_block_reason(
+        profile,
+        maintenance=bool(control.get("maintenance", False)),
+        kill_switch=bool(control.get("kill_switch", False)),
+        disabled_profiles=tuple(control.get("disabled_profiles", [])),
+    )
+    if block_reason is not None:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "message": f"Profile unavailable: {block_reason}",
+                    "type": "policy_block",
+                    "code": block_reason,
+                }
+            },
+            headers={
+                "x-governor-route-id": str(uuid.uuid4()),
+                "x-governor-reason": block_reason,
             },
         )
 

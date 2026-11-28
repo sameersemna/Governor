@@ -65,6 +65,20 @@ class AppState:
     ) -> None:
         self.cfg = cfg
         self.last_good_config = cfg.model_copy(deep=True)
+        self.profile_control: dict[str, Any] = {
+            "maintenance": cfg.controls.maintenance,
+            "kill_switch": cfg.controls.kill_switch,
+            "disabled_profiles": list(cfg.controls.disabled_profiles),
+            "maximum_disabled_profiles": cfg.controls.maximum_disabled_profiles,
+            "rollback_cooldown_s": cfg.controls.rollback_cooldown_s,
+            "maintenance_reason": "",
+            "kill_switch_reason": "",
+            "last_rollback_at": 0.0,
+        }
+        self.last_good_profiles: dict[str, dict[str, Any]] = {
+            name: profile.model_dump(mode="python") for name, profile in cfg.profiles.items()
+        }
+        self.profile_control_history: list[dict[str, Any]] = []
         self.config_version = 0
         self.config_published_at = 0.0
         self.alerts_last_notified = 0.0

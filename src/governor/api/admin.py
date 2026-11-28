@@ -24,6 +24,7 @@ from governor.health import HealthState, ModelHealth
 from governor.outcomes import OutcomeEnvelope, validate_outcome_envelope
 from governor.pricing import AccountQuota, ModelPrice, price_is_fresh, quota_is_fresh
 from governor.probes import run_liveness_probe
+from governor.profile_controls import apply_profile_disable
 from governor.retention import retention_cutoffs
 from governor.router.calibration import calibration_summary
 from governor.router.experiments import (
@@ -91,6 +92,20 @@ class QuotaImportRequest(BaseModel):
     limit: float = Field(ge=0.0)
     reset_at: float = Field(gt=0.0)
     source: str = Field(min_length=1)
+
+
+class MaintenanceControlRequest(BaseModel):
+    enabled: bool
+    reason: str = ""
+
+
+class KillSwitchRequest(BaseModel):
+    enabled: bool
+    reason: str = ""
+
+
+class ProfileDisableRequest(BaseModel):
+    reason: str = ""
 
 
 class SpendCapRequest(BaseModel):
@@ -1288,6 +1303,140 @@ async def paid_spend_status(request: Request) -> dict[str, Any]:
     }
 
 
+@router.get("/governor/control/status")
+async def profile_control_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    return {
+        **dict(state.profile_control),
+        "last_good_profiles": state.last_good_profiles,
+        "disabled_profiles": sorted(set(state.profile_control["disabled_profiles"])),
+        "history": list(reversed(state.profile_control_history[-50:])),
+    }
+
+
+@router.post("/governor/control/maintenance")
+async def set_maintenance_control(
+    request: Request,
+    body: MaintenanceControlRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    state.profile_control["maintenance"] = body.enabled
+    state.profile_control["maintenance_reason"] = body.reason if body.enabled else ""
+    state.profile_control_history.append(
+        {
+            "action": "maintenance_enabled" if body.enabled else "maintenance_disabled",
+            "reason": body.reason,
+            "at": time.time(),
+        }
+    )
+    return dict(state.profile_control)
+
+
+@router.post("/governor/control/kill-switch")
+async def set_kill_switch(
+    request: Request,
+    body: KillSwitchRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    state.profile_control["kill_switch"] = body.enabled
+    state.profile_control["kill_switch_reason"] = body.reason if body.enabled else ""
+    state.profile_control_history.append(
+        {
+            "action": "kill_switch_enabled" if body.enabled else "kill_switch_disabled",
+            "reason": body.reason,
+            "at": time.time(),
+        }
+    )
+    return dict(state.profile_control)
+
+
+@router.post("/governor/profiles/{profile}/disable")
+async def disable_profile(
+    request: Request,
+    profile: str,
+    body: ProfileDisableRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if profile not in state.cfg.profiles:
+        raise HTTPException(status_code=404, detail=f"Unknown profile: {profile}")
+    try:
+        disabled = apply_profile_disable(
+            disabled_profiles=state.profile_control["disabled_profiles"],
+            profile=profile,
+            known_profiles=tuple(state.cfg.profiles),
+            maximum_disabled=int(state.profile_control["maximum_disabled_profiles"]),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    state.profile_control["disabled_profiles"] = list(disabled)
+    state.profile_control_history.append(
+        {
+            "action": "profile_disabled",
+            "profile": profile,
+            "reason": body.reason,
+            "at": time.time(),
+        }
+    )
+    return {"profile": profile, "disabled": True, "reason": body.reason}
+
+
+@router.post("/governor/profiles/{profile}/enable")
+async def enable_profile(
+    request: Request,
+    profile: str,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if profile not in state.cfg.profiles:
+        raise HTTPException(status_code=404, detail=f"Unknown profile: {profile}")
+    disabled = [item for item in state.profile_control["disabled_profiles"] if item != profile]
+    state.profile_control["disabled_profiles"] = disabled
+    state.profile_control_history.append(
+        {
+            "action": "profile_enabled",
+            "profile": profile,
+            "reason": "manual enable",
+            "at": time.time(),
+        }
+    )
+    return {"profile": profile, "disabled": False}
+
+
+@router.post("/governor/control/rollback")
+async def rollback_profile_controls(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    now = time.time()
+    cooldown_s = int(state.profile_control["rollback_cooldown_s"])
+    last_rollback = float(state.profile_control["last_rollback_at"])
+    if now - last_rollback < cooldown_s:
+        raise HTTPException(
+            status_code=429,
+            detail="Profile control rollback cooldown is active",
+        )
+    state.cfg = state.last_good_config.model_copy(deep=True)
+    state.upstream.cfg = state.cfg
+    state.decision_client.cfg = state.cfg
+    state.profile_control["maintenance"] = False
+    state.profile_control["kill_switch"] = False
+    state.profile_control["disabled_profiles"] = []
+    state.profile_control["maintenance_reason"] = ""
+    state.profile_control["kill_switch_reason"] = ""
+    state.profile_control["last_rollback_at"] = now
+    state.profile_control_history.append(
+        {
+            "action": "last_known_good_rollback",
+            "reason": "manual rollback",
+            "at": now,
+        }
+    )
+    return dict(state.profile_control)
+
+
 @router.post("/governor/evals/replay")
 async def start_replay(request: Request, body: ReplayRequest) -> dict[str, Any]:
     _guard(request)
@@ -1600,6 +1749,9 @@ async def publish_config(request: Request, body: ConfigPublishRequest) -> dict[s
     state = request.app.state.gov
     new_cfg = GovernorConfig.model_validate(raw)
     state.last_good_config = state.cfg.model_copy(deep=True)
+    state.last_good_profiles = {
+        name: profile.model_dump(mode="python") for name, profile in state.cfg.profiles.items()
+    }
     state.cfg = new_cfg
     state.upstream.cfg = new_cfg
     state.decision_client.cfg = new_cfg
@@ -2366,6 +2518,17 @@ canvas { width:100%!important;height:100%!important; }
        <div id="shadow-evidence-status" class="kv-list"><div class="empty-state">No shadow evidence</div></div>
     </article>
     <article class="card" style="margin-bottom:14px">
+      <div class="card-head"><h2>Profile controls</h2><span class="muted">maintenance · kill switch · rollback</span></div>
+      <div class="toolbar">
+        <button class="icon-button" id="control-maintenance" type="button">Enable maintenance</button>
+        <button class="icon-button" id="control-kill" type="button">Enable kill switch</button>
+        <button class="icon-button" id="control-disable-coder" type="button">Disable coder</button>
+        <button class="icon-button" id="control-enable-coder" type="button">Enable coder</button>
+        <button class="icon-button" id="control-rollback" type="button">Rollback controls</button>
+      </div>
+      <div id="profile-control-status" class="kv-list"><div class="empty-state">Loading profile controls</div></div>
+    </article>
+    <article class="card" style="margin-bottom:14px">
       <div class="card-head"><h2>Decision calibration</h2><span class="muted">labeled evidence only</span></div>
       <div id="calibration-status" class="kv-list"><div class="empty-state">No labeled evidence</div></div>
     </article>
@@ -3113,6 +3276,19 @@ async function refreshScores(){
     document.getElementById("score-status").innerHTML='<div class="empty-state">Score recalibration unavailable</div>';
   }
 }
+async function refreshProfileControls(){
+  try{
+    const status=await getJson("/governor/control/status");
+    document.getElementById("profile-control-status").innerHTML=[
+      configRow("Maintenance",status.maintenance?"enabled":"disabled"),
+      configRow("Kill switch",status.kill_switch?"enabled":"disabled"),
+      configRow("Disabled profiles",(status.disabled_profiles||[]).join(", ")||"none"),
+      configRow("Last-good profiles",Object.keys(status.last_good_profiles||{}).join(", ")||"none"),
+    ].join("");
+  }catch(e){
+    document.getElementById("profile-control-status").innerHTML='<div class="empty-state">Profile controls unavailable</div>';
+  }
+}
 async function refreshExperiments(){
   try{
     const status=await getJson("/governor/experiments");
@@ -3144,8 +3320,9 @@ async function refreshExperiments(){
 }
 async function setExperiment(path,body){
   const response=await fetch(path,{method:"POST",headers:body?{"Content-Type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined});
-  if(!response.ok){await refreshExperiments();return;}
+  if(!response.ok){await refreshExperiments();await refreshProfileControls();return;}
   await refreshExperiments();
+  await refreshProfileControls();
 }
 let replayLatestRunId="";
 async function refreshReplay(){
@@ -3276,7 +3453,7 @@ function activateTab(tab){
   if(tab==="routes")renderRoutes();
   if(tab==="requests")renderRequests();
   if(tab==="metrics")renderMetrics();
-  if(tab==="decisions"){renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();refreshScores();refreshCost();}
+  if(tab==="decisions"){renderDecisions();refreshReplay();refreshExperiments();refreshProfileControls();refreshCalibration();refreshScores();refreshCost();}
   if(tab==="chat"){
     document.getElementById("chat-profile-value").textContent=chatProfile;
     if(!chatModelsLoaded)loadChatModels();
@@ -3323,7 +3500,7 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape")closeDrawers
 document.getElementById("refresh-routes").addEventListener("click",renderRoutes);
 document.getElementById("refresh-config").addEventListener("click",renderConfig);
 document.getElementById("refresh-metrics").addEventListener("click",renderMetrics);
-document.getElementById("refresh-decisions").addEventListener("click",()=>{renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();refreshScores();refreshCost();});
+document.getElementById("refresh-decisions").addEventListener("click",()=>{renderDecisions();refreshReplay();refreshExperiments();refreshProfileControls();refreshCalibration();refreshScores();refreshCost();});
 document.getElementById("replay-run").addEventListener("click",runReplay);
 document.getElementById("replay-cancel").addEventListener("click",cancelReplay);
 document.getElementById("experiment-shadow").addEventListener("click",()=>setExperiment("/governor/experiments/shadow"));
@@ -3331,6 +3508,11 @@ document.getElementById("experiment-canary").addEventListener("click",()=>setExp
 document.getElementById("experiment-canary-approve").addEventListener("click",()=>setExperiment("/governor/experiments/canary/approve",{approved_by:"operations-ui"}));
 document.getElementById("experiment-canary-advance").addEventListener("click",()=>setExperiment("/governor/experiments/canary/advance"));
 document.getElementById("experiment-rollback").addEventListener("click",()=>setExperiment("/governor/experiments/rollback"));
+document.getElementById("control-maintenance").addEventListener("click",()=>setExperiment("/governor/control/maintenance",{enabled:true,reason:"operations-ui"}));
+document.getElementById("control-kill").addEventListener("click",()=>setExperiment("/governor/control/kill-switch",{enabled:true,reason:"operations-ui"}));
+document.getElementById("control-disable-coder").addEventListener("click",()=>setExperiment("/governor/profiles/coder/disable",{reason:"operations-ui"}));
+document.getElementById("control-enable-coder").addEventListener("click",()=>setExperiment("/governor/profiles/coder/enable"));
+document.getElementById("control-rollback").addEventListener("click",()=>setExperiment("/governor/control/rollback"));
 document.getElementById("decision-trace-table").addEventListener("click",event=>{
   const routeButton=event.target.closest("[data-route]");
   if(routeButton)openRouteDetail(routeButton.dataset.route);
