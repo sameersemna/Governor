@@ -23,6 +23,12 @@ CREATE TABLE models (
     thinking_levels    TEXT[],
     verified_tools     BOOLEAN,                      -- NULL = not probed yet
     verified_vision    BOOLEAN,
+    verified_search    BOOLEAN,
+    verified_reasoning BOOLEAN,
+    verified_pdf       BOOLEAN,
+    verified_image_output BOOLEAN,
+    verified_audio_input BOOLEAN,
+    verified_video_input BOOLEAN,
     verified_at        TIMESTAMPTZ,
     excluded           BOOLEAN NOT NULL DEFAULT false,  -- admin ban
     excluded_reason    TEXT,

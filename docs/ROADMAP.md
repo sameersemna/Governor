@@ -115,7 +115,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   probes, score snapshots, replay runs and shadow/audit data with legal holds.
 - [x] **P4-T5 Scheduled live smoke** — scheduled post-deploy and periodic live checks for
   health, profiles, stream, tools, vision, text2image and systemone with spend guards.
-- [ ] **P4-T6 Capability conformance matrix** — verify search, PDF, reasoning, audio, image
+- [x] **P4-T6 Capability conformance matrix** — verify search, PDF, reasoning, audio, image
   output, modalities and structured output; store support, timestamp, fixture and failure class.
 - [ ] **P4-T7 Downstream outcome ingestion** — link route IDs to explicit outcomes with basis,
   label source, timestamp and privacy metadata; feed only verified labels into calibration.

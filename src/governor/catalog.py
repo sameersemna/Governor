@@ -49,6 +49,41 @@ def _catalog_fingerprint(model: UpstreamModel) -> str:
     )
 
 
+def capability_conformance(model: UpstreamModel) -> dict[str, str]:
+    """Expose verified, declared and unknown capability states."""
+
+    def state(
+        verified: bool | None,
+        declared: bool,
+    ) -> str:
+        if verified is True:
+            return "supported"
+        if verified is False:
+            return "unsupported"
+        return "declared" if declared else "unknown"
+
+    return {
+        "tools": state(model.verified_tools, model.capabilities.tools),
+        "vision": state(model.verified_vision, model.capabilities.vision),
+        "search": state(model.verified_search, model.capabilities.search),
+        "reasoning": state(model.verified_reasoning, model.capabilities.reasoning),
+        "pdf": state(model.verified_pdf, model.capabilities.pdf),
+        "image_output": state(
+            model.verified_image_output,
+            model.capabilities.image_output,
+        ),
+        "audio_input": state(
+            model.verified_audio_input,
+            model.capabilities.audio_input,
+        ),
+        "video_input": state(
+            model.verified_video_input,
+            model.capabilities.video_input,
+        ),
+        "structured_output": "unknown",
+    }
+
+
 def catalog_diff(
     previous: dict[str, UpstreamModel],
     current: Iterable[UpstreamModel],
@@ -76,6 +111,8 @@ class DeclaredCapabilities(BaseModel):
     reasoning: bool = False
     pdf: bool = False
     search: bool = False
+    audio_input: bool = Field(False, alias="audioInput")
+    video_input: bool = Field(False, alias="videoInput")
     image_output: bool = Field(False, alias="imageOutput")
     context_window: int = Field(0, alias="contextWindow")
     max_output: int = Field(0, alias="maxOutput")
@@ -93,6 +130,12 @@ class UpstreamModel(BaseModel):
     thinking_levels: list[str] | None = None
     verified_tools: bool | None = None
     verified_vision: bool | None = None
+    verified_search: bool | None = None
+    verified_reasoning: bool | None = None
+    verified_pdf: bool | None = None
+    verified_image_output: bool | None = None
+    verified_audio_input: bool | None = None
+    verified_video_input: bool | None = None
     verified_at: str | None = None
 
     # derived

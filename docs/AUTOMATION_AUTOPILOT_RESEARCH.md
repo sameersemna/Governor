@@ -60,8 +60,8 @@ promotion require explicit human ownership.
 
 2. **Capability evidence**
    - Tools and vision are verified.
-   - Search, PDF, reasoning, audio, image, text2image, document and future modalities need
-     bounded conformance checks with unknown/unsupported states.
+   - Search, PDF, reasoning, audio, image, text2image, document and future modalities now
+     have a conformance matrix separating supported, unsupported, declared and unknown states.
 
 3. **Downstream outcome labels**
    - [admin.py](../src/governor/api/admin.py) exposes manual outcome recording.

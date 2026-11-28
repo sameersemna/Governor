@@ -62,6 +62,31 @@ async def test_admin_alert_status_reports_active_governor_alerts(
     )
 
 
+async def test_admin_capability_conformance_matrix(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        matrix = await client.get("/governor/capabilities")
+        detail = await client.get("/governor/capabilities/ps/laguna-s-2.1")
+
+    assert matrix.status_code == 200
+    assert "ps/laguna-s-2.1" in matrix.json()
+    assert detail.status_code == 200
+    assert detail.json()["tools"] in {"supported", "unsupported", "declared", "unknown"}
+
+
 async def test_admin_catalog_reconciliation_and_approval(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,

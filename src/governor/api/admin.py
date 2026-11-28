@@ -17,7 +17,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
 from governor.alerts import evaluate_governor_alerts, send_alert_webhook
-from governor.catalog import candidates_for, prior_for
+from governor.catalog import candidates_for, capability_conformance, prior_for
 from governor.config import GovernorConfig, validate_governor_config
 from governor.db.repositories import CatalogRepository
 from governor.health import HealthState, ModelHealth
@@ -189,6 +189,25 @@ async def ranked_models(
     return ranked
 
 
+@router.get("/governor/capabilities")
+async def capability_matrix(request: Request) -> dict[str, dict[str, str]]:
+    _guard(request)
+    state = request.app.state.gov
+    return {
+        model.id: capability_conformance(model) for model in state.catalog if model.cls == "chat"
+    }
+
+
+@router.get("/governor/capabilities/{model_id:path}")
+async def model_capability(request: Request, model_id: str) -> dict[str, str]:
+    _guard(request)
+    state = request.app.state.gov
+    model = next((item for item in state.catalog if item.id == model_id), None)
+    if model is None:
+        raise HTTPException(status_code=404, detail=f"Unknown model: {model_id}")
+    return capability_conformance(model)
+
+
 @router.get("/governor/models/{model_id:path}")
 async def model_detail(request: Request, model_id: str) -> dict[str, Any]:
     _guard(request)
@@ -215,6 +234,7 @@ async def model_detail(request: Request, model_id: str) -> dict[str, Any]:
             "vision": model.verified_vision,
             "verified_at": model.verified_at,
         },
+        "conformance": capability_conformance(model),
         "health": health.state.value,
         "excluded": model_id in state.excluded_models,
     }
@@ -1758,7 +1778,7 @@ const state={chart:null,profile:"coder"};
 async function getJson(path){const r=await fetch(path,{cache:"no-store"});if(!r.ok)throw new Error(path+" "+r.status);return r.json()}
 async function refresh(){
   try{
-    const [upstream, ranked, routes, health, alertStatus] = await Promise.all([
+    const [upstream, ranked, routes, health, alertStatus, capabilityStatus] = await Promise.all([
       getJson("/governor/upstream"),
       getJson("/governor/models?profile=coder&task_type=debug"),
       getJson("/governor/routes"),
@@ -1766,7 +1786,8 @@ async function refresh(){
         if(!r.ok) throw new Error("metrics "+r.status);
         return r.text();
       }),
-      getJson("/governor/alerts/status")
+      getJson("/governor/alerts/status"),
+      getJson("/governor/capabilities")
     ]);
     document.getElementById("catalog-size").textContent=upstream.catalog_size;
     document.getElementById("chat-count").textContent=(upstream.class_counts.chat||0)+" chat models";

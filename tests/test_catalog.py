@@ -10,6 +10,7 @@ from governor.catalog import (
     DeclaredCapabilities,
     UpstreamModel,
     candidates_for,
+    capability_conformance,
     catalog_diff,
     family_of,
     prior_for,
@@ -118,6 +119,39 @@ def test_profile_candidates(cfg: GovernorConfig, catalog: list[UpstreamModel]) -
     assert all(m.tier == "free" for m in reasoning)
     assert all(m.cls == "chat" and m.capabilities.pdf for m in document)
     assert all(m.tier == "free" for m in document)
+
+
+def test_capability_conformance_distinguishes_declared_verified_and_unknown(
+    catalog: list[UpstreamModel],
+) -> None:
+    model = catalog[0].model_copy(
+        update={
+            "capabilities": DeclaredCapabilities(
+                tools=True,
+                vision=False,
+                search=True,
+                reasoning=False,
+                pdf=False,
+                imageOutput=True,
+            ),
+            "verified_tools": True,
+            "verified_vision": False,
+            "verified_search": True,
+            "verified_reasoning": None,
+            "verified_pdf": None,
+            "verified_image_output": True,
+            "verified_audio_input": None,
+            "verified_video_input": None,
+        }
+    )
+    status = capability_conformance(model)
+
+    assert status["tools"] == "supported"
+    assert status["vision"] == "unsupported"
+    assert status["search"] == "supported"
+    assert status["reasoning"] == "unknown"
+    assert status["pdf"] == "unknown"
+    assert status["image_output"] == "supported"
 
 
 def test_catalog_diff_detects_added_removed_and_changed_models(

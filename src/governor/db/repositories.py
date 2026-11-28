@@ -97,6 +97,12 @@ class CatalogRepository:
                             thinking_levels=catalog_model.thinking_levels,
                             verified_tools=None,
                             verified_vision=None,
+                            verified_search=None,
+                            verified_reasoning=None,
+                            verified_pdf=None,
+                            verified_image_output=None,
+                            verified_audio_input=None,
+                            verified_video_input=None,
                             verified_at=None,
                             excluded=not initial_sync,
                             excluded_reason=(
@@ -205,6 +211,32 @@ class CatalogRepository:
                 return False
             model.verified_tools = verified_tools
             model.verified_vision = verified_vision
+            model.verified_at = now
+            await session.commit()
+            return True
+
+    async def update_capability_conformance(
+        self,
+        model_id: str,
+        *,
+        search: bool | None = None,
+        reasoning: bool | None = None,
+        pdf: bool | None = None,
+        image_output: bool | None = None,
+        audio_input: bool | None = None,
+        video_input: bool | None = None,
+        now: datetime,
+    ) -> bool:
+        async with self._session_factory() as session:
+            model = await session.get(Model, model_id)
+            if model is None:
+                return False
+            model.verified_search = search
+            model.verified_reasoning = reasoning
+            model.verified_pdf = pdf
+            model.verified_image_output = image_output
+            model.verified_audio_input = audio_input
+            model.verified_video_input = video_input
             model.verified_at = now
             await session.commit()
             return True

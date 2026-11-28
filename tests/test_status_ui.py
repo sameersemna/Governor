@@ -144,6 +144,7 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert "governor_decision_total" in html
     assert 'id="catalog-reconciliation"' in html
     assert '"/governor/catalog/reconciliation"' in html
+    assert '"/governor/capabilities"' in html
     assert 'id="governor-alert-status"' in html
     assert '"/governor/alerts/status"' in html
     assert 'id="storage-retention-status"' in html
