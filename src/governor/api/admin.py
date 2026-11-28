@@ -847,6 +847,7 @@ async def safe_config(request: Request) -> dict[str, Any]:
                     "vision": profile.requires.vision,
                     "min_context": profile.requires.min_context,
                     "search": profile.requires.search,
+                    "reasoning": profile.requires.reasoning,
                 },
             }
             for name, profile in cfg.profiles.items()
@@ -1421,6 +1422,9 @@ canvas { width:100%!important;height:100%!important; }
           <div class="chat-profile-options" id="chat-long-context-panel" hidden>
             <span class="muted">Long context · 1M-token-plus chat models · repositories and transcripts</span>
           </div>
+          <div class="chat-profile-options" id="chat-reasoning-panel" hidden>
+            <span class="muted">Reasoning · reasoning-capable chat models · math, planning, and analysis</span>
+          </div>
           <div class="chat-image-preview" id="chat-image-preview" hidden aria-label="Generated image preview"></div>
           <div class="chat-input-row">
             <textarea class="chat-textarea" id="chat-prompt" rows="2" placeholder="Message a Governor profile..." aria-label="Chat prompt"></textarea>
@@ -1943,11 +1947,13 @@ function updateChatProfileUI(){
   const agent=chatProfile==="agent";
   const research=chatProfile==="research";
   const longContext=chatProfile==="long-context";
+  const reasoning=chatProfile==="reasoning";
   const systemonePanel=document.getElementById("chat-systemone-panel");
   const text2imagePanel=document.getElementById("chat-text2image-panel");
   const agentPanel=document.getElementById("chat-agent-panel");
   const researchPanel=document.getElementById("chat-research-panel");
   const longContextPanel=document.getElementById("chat-long-context-panel");
+  const reasoningPanel=document.getElementById("chat-reasoning-panel");
   const stream=document.getElementById("chat-stream-toggle");
   const prompt=document.getElementById("chat-prompt");
   if(systemonePanel)systemonePanel.hidden=!systemone;
@@ -1955,6 +1961,7 @@ function updateChatProfileUI(){
   if(agentPanel)agentPanel.hidden=!agent;
   if(researchPanel)researchPanel.hidden=!research;
   if(longContextPanel)longContextPanel.hidden=!longContext;
+  if(reasoningPanel)reasoningPanel.hidden=!reasoning;
   if(stream){
     stream.checked=false;
     stream.disabled=systemone||text2image;
@@ -1970,6 +1977,8 @@ function updateChatProfileUI(){
       ? "Describe the topic or question to research..."
       : longContext
       ? "Paste or describe the large context to analyze..."
+      : reasoning
+      ? "Describe the problem to solve step by step..."
       : "Message a Governor profile...";
   }
   document.getElementById("chat-profile-value").textContent=chatProfile;

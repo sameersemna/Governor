@@ -12,6 +12,7 @@
 | `agent` | General-purpose tool-calling agents | tools | single | no |
 | `research` | Search-backed research and synthesis | search | single | no |
 | `long-context` | Large repositories, transcripts, and documents | ctx ≥ 1M | single | no |
+| `reasoning` | Mathematics, planning, and complex analysis | reasoning | single | no |
 
 Clients may also pass `reasoning_effort` (or header `x-governor-effort`); Governor forwards
 it only to models whose `thinking_levels` include that value, otherwise the profile default

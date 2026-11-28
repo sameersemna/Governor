@@ -55,6 +55,7 @@ async def test_models_endpoint_lists_profiles(
                 "agent",
                 "research",
                 "long-context",
+                "reasoning",
             ]
 
             h = await c.get("/healthz")
@@ -90,4 +91,5 @@ async def test_lifespan_keeps_profiles_when_catalog_upstream_is_down(
                 "agent",
                 "research",
                 "long-context",
+                "reasoning",
             ]

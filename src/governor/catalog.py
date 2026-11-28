@@ -144,6 +144,8 @@ def candidates_for(models: Iterable[UpstreamModel], profile: ProfileConfig) -> l
             continue
         if req.search and not m.capabilities.search:
             continue
+        if req.reasoning and not m.capabilities.reasoning:
+            continue
         if getattr(req, "text2image", False) and not m.capabilities.image_output:
             continue
         if m.context < req.min_context:

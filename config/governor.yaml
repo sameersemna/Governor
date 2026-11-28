@@ -104,6 +104,13 @@ profiles:
     allow_paid: false
     reasoning_effort: medium
     weights: { quality: 0.55, reliability: 0.25, latency: 0.10, cost: 0.10 }
+  reasoning:
+    description: Deep reasoning across mathematics, analysis, planning, and complex problems.
+    requires: { reasoning: true }
+    pattern: single
+    allow_paid: false
+    reasoning_effort: high
+    weights: { quality: 0.65, reliability: 0.20, latency: 0.10, cost: 0.05 }
 
 # Hand-set priors (0..1) for quality per profile. Applied by fnmatch on model id.
 # These only seed the ranking; evals and live telemetry take over as data arrives.
@@ -157,6 +164,13 @@ priors:
     '*deepseek-v4.1*': 0.88
     '*kimi-k3.1*': 0.87
     '*minimax-m3.1*': 0.84
+    '*': 0.50
+  reasoning:
+    '*deepseek-v4*': 0.92
+    '*nemotron-3-ultra*': 0.90
+    '*gpt-oss*': 0.88
+    '*qwen*': 0.84
+    '*glm-5.3*': 0.82
     '*': 0.50
 
 # ---------------------------------------------------------------------------

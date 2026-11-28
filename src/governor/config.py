@@ -57,6 +57,7 @@ class Requirements(BaseModel):
     vision: bool = False
     min_context: int = 0
     search: bool = False
+    reasoning: bool = False
     text2image: bool = False
     systemone: bool = False
 
