@@ -1,0 +1,50 @@
+dataset_version: "2026-11-28-p4-t8"
+policy_version: "2026-11-28-p4-t8"
+policy:
+  route: bounded_representative_replay
+  promotion: blocked_on_regression
+  external_actions: blocked
+  held_out: true
+profiles:
+  coder:
+    minimum_tasks: 8
+    task_types: [chat, code_gen, code_edit, debug, review, agentic]
+  coder-high:
+    minimum_tasks: 4
+    task_types: [code_gen, review, debug]
+  vision:
+    minimum_tasks: 4
+    task_types: [vision_ui, vision_ocr, vision_diagram]
+  text2image:
+    minimum_tasks: 1
+    task_types: [text2image]
+  systemone:
+    minimum_tasks: 1
+    task_types: [native_systemone]
+  agent:
+    minimum_tasks: 1
+    task_types: [agentic]
+  research:
+    minimum_tasks: 1
+    task_types: [chat]
+  long-context:
+    minimum_tasks: 1
+    task_types: [chat]
+  reasoning:
+    minimum_tasks: 1
+    task_types: [chat]
+  document:
+    minimum_tasks: 1
+    task_types: [chat]
+routes:
+  - chat
+  - code_gen
+  - code_edit
+  - debug
+  - review
+  - agentic
+  - vision_ui
+  - vision_diagram
+  - vision_ocr
+  - text2image
+  - native_systemone

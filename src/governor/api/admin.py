@@ -845,6 +845,35 @@ async def start_replay(request: Request, body: ReplayRequest) -> dict[str, Any]:
     state = request.app.state.gov
     if body.profile not in state.cfg.profiles:
         raise HTTPException(status_code=400, detail=f"Unknown profile: {body.profile}")
+    from governor.evals.runner import (
+        calculate_suite_hash,
+        load_suite_manifest,
+        load_tasks,
+        representative_tasks,
+        validate_replay_suite,
+    )
+
+    manifest = load_suite_manifest()
+    suite_issues = validate_replay_suite(load_tasks(), manifest)
+    if suite_issues:
+        raise HTTPException(
+            status_code=503,
+            detail="Replay suite validation failed: " + "; ".join(suite_issues),
+        )
+    tasks = representative_tasks(
+        load_tasks(profile=body.profile),
+        limit_per_task_type=max(1, body.limit_per_task_type),
+    )
+    policy = {
+        "route": "bounded_representative_replay",
+        **dict(manifest["policy"]),
+    }
+    suite_hash = calculate_suite_hash(
+        tasks,
+        model_ids=list(body.models),
+        policy=policy,
+        dataset_version=str(manifest["dataset_version"]),
+    )
     replay_max_models = min(
         state.cfg.evals.replay_max_models,
         state.cfg.evals.top_k_per_profile,
@@ -864,6 +893,10 @@ async def start_replay(request: Request, body: ReplayRequest) -> dict[str, Any]:
         "profile": body.profile,
         "models": list(body.models),
         "limit_per_task_type": max(1, body.limit_per_task_type),
+        "suite_hash": suite_hash,
+        "dataset_version": str(manifest["dataset_version"]),
+        "policy_version": str(manifest["policy_version"]),
+        "policy": policy,
         "results": [],
     }
     return dict(state.replay_runs[run_id])
@@ -928,7 +961,12 @@ async def _execute_replay_background(state: Any, run_id: str) -> None:
         if eval_repository is not None:
             try:
                 task_by_id = {task.id: task for task in tasks}
-                suite_hash = calculate_suite_hash(tasks)
+                suite_hash = calculate_suite_hash(
+                    tasks,
+                    model_ids=models,
+                    policy=dict(run["policy"]) if isinstance(run.get("policy"), dict) else {},
+                    dataset_version=str(run["dataset_version"]),
+                )
                 eval_rows = [
                     (
                         result.model_id,
@@ -2546,7 +2584,9 @@ async function refreshReplay(){
     document.getElementById("replay-status").innerHTML=runs.length?runs.slice(0,8).map(run=>{
       const results=run.results||[];
       const passed=results.filter(result=>result.passed).length;
-      return `<div class="kv-row"><span>${escapeHtml(run.status)} · ${escapeHtml(run.profile)} · ${escapeHtml(run.models?.join(", ")||"no model")}</span><strong>${results.length?`${passed}/${results.length} passed`:"Waiting"}</strong></div>`;
+      const suite=run.suite_hash?` · ${escapeHtml(run.suite_hash.slice(0,12))}`:"";
+      const dataset=run.dataset_version?` · ${escapeHtml(run.dataset_version)}`:"";
+      return `<div class="kv-row"><span>${escapeHtml(run.status)} · ${escapeHtml(run.profile)} · ${escapeHtml(run.models?.join(", ")||"no model")}${suite}${dataset}</span><strong>${results.length?`${passed}/${results.length} passed`:"Waiting"}</strong></div>`;
     }).join(""):'<div class="empty-state">No replay runs</div>';
   }catch(e){
     document.getElementById("replay-status").innerHTML='<div class="empty-state">Replay status unavailable</div>';

@@ -119,7 +119,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   output, modalities and structured output; store support, timestamp, fixture and failure class.
 - [x] **P4-T7 Downstream outcome ingestion** — link route IDs to explicit outcomes with basis,
   label source, timestamp and privacy metadata; feed only verified labels into calibration.
-- [ ] **P4-T8 Replay suite expansion** — complete replay suites for every profile and route,
+- [x] **P4-T8 Replay suite expansion** — complete replay suites for every profile and route,
   with versioned datasets, prompts, graders, model identities and policy.
 - [ ] **P4-T9 Shadow traffic** — add side-effect-free shadow sampling, budgets, TTL, allowed
   profiles and persisted candidate evidence.

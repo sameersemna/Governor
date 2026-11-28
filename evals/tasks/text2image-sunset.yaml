@@ -1,0 +1,11 @@
+id: text2image-sunset
+profile: text2image
+task_type: text2image
+dataset_version: "2026-11-28-p4-t8"
+route: text2image
+prompt: |
+  Create a cinematic sunset over a calm mountain lake. Return the generated image URL or image data.
+grader:
+  kind: regex
+  patterns:
+    - "(?i)(sunset|image|data:image|https?://)"

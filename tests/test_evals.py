@@ -12,9 +12,11 @@ from governor.evals.runner import (
     grade_contains,
     grade_regex,
     grade_tool_call,
+    load_suite_manifest,
     load_tasks,
     representative_tasks,
     run_pytest_grader,
+    validate_replay_suite,
 )
 from tests.fakes.fake_upstream import Behaviour, FakeUpstream
 
@@ -62,6 +64,57 @@ def test_suite_hash_is_stable_and_changes_with_content() -> None:
     assert first == second
     assert first != changed
     assert len(first) == 64
+
+
+def test_suite_hash_includes_model_identity_and_policy() -> None:
+    task = EvalTask(
+        id="hash-metadata-test",
+        profile="coder",
+        task_type="chat",
+        prompt="hello",
+        image=None,
+        tools=[],
+        grader={"kind": "contains", "must_contain": ["hello"]},
+    )
+
+    baseline = calculate_suite_hash([task])
+    model_a = calculate_suite_hash([task], model_ids=["free/model-a"])
+    model_b = calculate_suite_hash([task], model_ids=["free/model-b"])
+    policy_v2 = calculate_suite_hash(
+        [task],
+        model_ids=["free/model-a"],
+        policy={"revision": "v2"},
+    )
+    dataset_v2 = calculate_suite_hash(
+        [task],
+        model_ids=["free/model-a"],
+        dataset_version="2026-11-29",
+    )
+
+    assert model_a != baseline
+    assert model_a != model_b
+    assert policy_v2 != model_a
+    assert dataset_v2 != model_a
+
+
+def test_public_profile_replay_suite_is_complete() -> None:
+    manifest = load_suite_manifest()
+    tasks = load_tasks()
+    public_profiles = {
+        "coder",
+        "coder-high",
+        "vision",
+        "text2image",
+        "systemone",
+        "agent",
+        "research",
+        "long-context",
+        "reasoning",
+        "document",
+    }
+
+    assert set(manifest["profiles"]) == public_profiles
+    assert validate_replay_suite(tasks, manifest) == ()
 
 
 @pytest.mark.parametrize(
@@ -146,6 +199,43 @@ async def test_replay_runner_grades_fake_upstream_answer() -> None:
     assert results[0].passed is True
     assert results[0].score == 1.0
     assert fake.calls_for("free/replay-model")
+
+
+async def test_replay_runner_uses_native_systemone_route() -> None:
+    fake = FakeUpstream()
+    task = EvalTask(
+        id="systemone-replay-test",
+        profile="systemone",
+        task_type="native_systemone",
+        prompt="The release shipped successfully.",
+        image=None,
+        tools=[],
+        grader={"kind": "regex", "patterns": ["(?i)positive"]},
+        route="native_systemone",
+        questions={
+            "sentiment": {
+                "type": "choice",
+                "instructions": "Choose positive or negative.",
+            }
+        },
+    )
+    runner = ReplayRunner(
+        "http://governor/v1",
+        transport=httpx.ASGITransport(app=fake.app),
+    )
+    try:
+        results = await runner.replay(
+            tasks=[task],
+            models=["free/jev-replay-model"],
+            timeout_s=2,
+            concurrency=1,
+        )
+    finally:
+        await runner.aclose()
+
+    assert results[0].passed is True
+    assert fake.systemone_calls
+    assert fake.systemone_calls[-1]["model"] == "free/jev-replay-model"
 
 
 def test_eval_suite_meets_phase_three_profile_minimums() -> None:

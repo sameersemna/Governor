@@ -1,0 +1,13 @@
+id: document-field-extraction
+profile: document
+task_type: chat
+dataset_version: "2026-11-28-p4-t8"
+route: chat_completions
+prompt: |
+  Describe how a document extractor should identify and preserve an invoice number, total, and issue date.
+grader:
+  kind: contains
+  must_contain:
+    - invoice
+    - total
+    - date

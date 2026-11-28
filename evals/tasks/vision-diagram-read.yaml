@@ -1,0 +1,12 @@
+id: vision-diagram-read
+profile: vision
+task_type: vision_diagram
+dataset_version: "2026-11-28-p4-t8"
+route: vision_multimodal
+image: assets/gov42.png
+prompt: |
+  Read the text shown in this diagram and return only that text.
+grader:
+  kind: regex
+  patterns:
+    - "(?i)(42|government|governor)"

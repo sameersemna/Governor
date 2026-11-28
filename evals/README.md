@@ -14,6 +14,11 @@ Rules for tasks:
   compared directly.
 - One YAML per task in `tasks/`. Binary assets in `assets/`.
 
+P4-T8 adds `evals/suite.yaml`, a versioned manifest that defines public-profile coverage,
+minimum task counts, route task types, dataset/policy versions and external-action boundaries.
+Replay run hashes include the manifest dataset/policy, selected model identities and task
+prompts/graders, so results with different identities or policy are not compared as identical.
+
 ## Task schema
 
 ```yaml

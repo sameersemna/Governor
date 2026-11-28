@@ -155,6 +155,8 @@ promotion require explicit human ownership.
    - Add a replay suite for every public profile and route type.
    - Version datasets, prompts, graders, model identities and route policy together.
    - Block promotion when held-out task or fallback quality regresses.
+   - Implemented through `evals/suite.yaml` and metadata-bearing replay runs; suite
+     validation covers public profiles and route task types before replay execution.
 
 9. **Shadow traffic**
    - Add side-effect-free shadow sampling with TTL, budget and allowed profiles.

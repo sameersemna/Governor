@@ -1,0 +1,18 @@
+id: systemone-sentiment
+profile: systemone
+task_type: native_systemone
+dataset_version: "2026-11-28-p4-t8"
+route: native_systemone
+questions:
+  sentiment:
+    type: choice
+    instructions: Choose the sentiment of the supplied text.
+    criteria:
+      positive: Praise, gratitude, or good news
+      negative: Complaint, frustration, or bad news
+prompt: |
+  The release shipped successfully and every test is passing.
+grader:
+  kind: regex
+  patterns:
+    - "(?i)positive"

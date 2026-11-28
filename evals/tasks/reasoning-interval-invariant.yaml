@@ -1,0 +1,12 @@
+id: reasoning-interval-invariant
+profile: reasoning
+task_type: chat
+dataset_version: "2026-11-28-p4-t8"
+route: chat_completions
+prompt: |
+  If 12 intervals include two disjoint groups of 5 and 7, and no interval belongs to both groups, how many intervals are in the union? Explain briefly.
+grader:
+  kind: regex
+  patterns:
+    - "(?i)\\b12\\b"
+    - "(?i)(disjoint|union|total)"

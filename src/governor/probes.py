@@ -692,11 +692,17 @@ class GovernorScheduler:
         from governor.evals.runner import (
             ReplayRunner,
             calculate_suite_hash,
+            load_suite_manifest,
             load_tasks,
             representative_tasks,
         )
 
         eval_repository = getattr(self.state, "eval_repository", None)
+        manifest = load_suite_manifest()
+        replay_policy = {
+            "route": "bounded_representative_replay",
+            **dict(manifest["policy"]),
+        }
         for profile_name, profile_cfg in self.cfg.profiles.items():
             tasks = representative_tasks(load_tasks(profile=profile_name), limit_per_task_type=1)
             if not tasks:
@@ -738,7 +744,12 @@ class GovernorScheduler:
                 if eval_repository is not None:
                     task_by_id = {task.id: task for task in tasks}
                     await eval_repository.write_results(
-                        suite_hash=calculate_suite_hash(tasks),
+                        suite_hash=calculate_suite_hash(
+                            tasks,
+                            model_ids=models,
+                            policy=replay_policy,
+                            dataset_version=str(manifest["dataset_version"]),
+                        ),
                         results=[
                             (
                                 result.model_id,
@@ -756,7 +767,12 @@ class GovernorScheduler:
                 log.info(
                     "eval.nightly.completed",
                     profile=profile_name,
-                    suite_hash=calculate_suite_hash(tasks),
+                    suite_hash=calculate_suite_hash(
+                        tasks,
+                        model_ids=models,
+                        policy=replay_policy,
+                        dataset_version=str(manifest["dataset_version"]),
+                    ),
                     task_count=len(tasks),
                     model_count=len(models),
                 )

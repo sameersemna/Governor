@@ -1,0 +1,12 @@
+id: research-source-synthesis
+profile: research
+task_type: chat
+dataset_version: "2026-11-28-p4-t8"
+route: chat_completions
+prompt: |
+  Summarize why source attribution matters in research answers and name two attribution fields.
+grader:
+  kind: contains
+  must_contain:
+    - source
+    - citation

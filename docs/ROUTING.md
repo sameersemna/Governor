@@ -108,7 +108,9 @@ is excluded. Failure-rate rollback uses `canary_rollback_failure_rate` and
 `canary_rollback_window_s` over explicit eval or verified-human outcomes.
 Representative replay is manual and off-request-path. It uses a bounded model/task set,
 returns queued/running/completed/timeout/failed status, and persists grader results to
-`eval_runs/eval_results` for downstream calibration.
+`eval_runs/eval_results` for downstream calibration. `evals/suite.yaml` version-controls
+public-profile/route coverage and policy; replay run hashes include the dataset version,
+policy, task prompts/graders and model identities.
 
 Measured task rankings are recomputed every `scoring.recompute_interval_s` from recent
 Postgres request logs, probe results, and eval results. Request/probe/eval reads fail

@@ -283,6 +283,10 @@ async def test_admin_replay_is_bounded_and_returns_status(
     assert queued.status_code == 200
     assert queued.json()["status"] == "queued"
     assert queued.json()["models"] == ["free/replay-model"]
+    assert len(queued.json()["suite_hash"]) == 64
+    assert queued.json()["dataset_version"]
+    assert queued.json()["policy_version"]
+    assert queued.json()["policy"]["route"] == "bounded_representative_replay"
     assert status.status_code == 200
     assert status.json()["count"] == 1
 

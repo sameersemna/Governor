@@ -18,6 +18,8 @@ shadow/canary controls.
   `/governor/outcomes/ingest` adapter. Both validate the same labeled-outcome envelope.
 - Representative replay is bounded and manual. It runs held-out tasks against an explicit
   model set, persists eval results, and exposes queued/running/completed/timeout/canceled state.
+- Replay identities are versioned by suite manifest dataset/policy, task prompts/graders,
+  and selected model identities. Promotion remains blocked on held-out regression.
 - Shadow mode observes static versus measured choices without changing the live primary.
 - Canary mode changes routing only for a deterministic sample after the minimum labeled
   sample threshold. An exact canary model or the measured-score sample may be used.

@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 TASKS_DIR = ROOT / "evals" / "tasks"
+SUITE_MANIFEST_PATH = ROOT / "evals" / "suite.yaml"
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,10 @@ class EvalTask:
     image: str | None
     tools: list[dict[str, Any]]
     grader: dict[str, Any]
+    dataset_version: str = "v1"
+    policy: dict[str, Any] = field(default_factory=dict)
+    route: str = "chat_completions"
+    questions: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -64,9 +69,111 @@ def load_tasks(
             grader={str(key): value for key, value in raw.get("grader", {}).items()}
             if isinstance(raw.get("grader"), dict)
             else {},
+            dataset_version=str(raw.get("dataset_version", "v1")),
+            policy={str(key): value for key, value in raw.get("policy", {}).items()}
+            if isinstance(raw.get("policy"), dict)
+            else {},
+            route=str(raw.get("route", "chat_completions")),
+            questions={str(key): value for key, value in raw.get("questions", {}).items()}
+            if isinstance(raw.get("questions"), dict)
+            else {},
         )
         tasks.append(task)
     return tasks
+
+
+def load_suite_manifest(
+    *,
+    manifest_path: Path = SUITE_MANIFEST_PATH,
+) -> dict[str, Any]:
+    raw = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"Eval suite manifest must be a mapping: {manifest_path}")
+    profiles = raw.get("profiles")
+    if not isinstance(profiles, dict):
+        raise ValueError("Eval suite manifest must contain profiles")
+    dataset_version = str(raw.get("dataset_version", ""))
+    policy_version = str(raw.get("policy_version", ""))
+    policy_raw = raw.get("policy")
+    policy = policy_raw if isinstance(policy_raw, dict) else {}
+    routes_raw = raw.get("routes")
+    routes = routes_raw if isinstance(routes_raw, list) else []
+    return {
+        "dataset_version": dataset_version,
+        "policy_version": policy_version,
+        "policy": {str(key): value for key, value in policy.items()},
+        "profiles": profiles,
+        "routes": [str(route) for route in routes],
+    }
+
+
+def validate_replay_suite(
+    tasks: list[EvalTask],
+    manifest: dict[str, Any],
+) -> tuple[str, ...]:
+    issues: list[str] = []
+    ids: set[str] = set()
+    profiles = manifest.get("profiles")
+    if not isinstance(profiles, dict):
+        return ("manifest: profiles is required",)
+
+    for task in tasks:
+        if task.id in ids:
+            issues.append(f"duplicate task id: {task.id}")
+        ids.add(task.id)
+        if not task.profile:
+            issues.append(f"task {task.id}: profile is required")
+        if not task.task_type:
+            issues.append(f"task {task.id}: task_type is required")
+        if not task.prompt:
+            issues.append(f"task {task.id}: prompt is required")
+        if str(task.grader.get("kind", "")) not in {
+            "contains",
+            "regex",
+            "tool_call",
+            "pytest",
+        }:
+            issues.append(f"task {task.id}: unknown grader kind")
+
+    for profile, requirements in profiles.items():
+        profile_name = str(profile)
+        if not isinstance(requirements, dict):
+            issues.append(f"manifest: profile {profile_name} requirements must be a mapping")
+            continue
+        profile_tasks = [task for task in tasks if task.profile == profile_name]
+        minimum = requirements.get("minimum_tasks", 1)
+        if not isinstance(minimum, int) or minimum < 1:
+            issues.append(f"manifest: {profile_name} minimum_tasks is invalid")
+            continue
+        if len(profile_tasks) < minimum:
+            issues.append(
+                f"profile {profile_name}: has {len(profile_tasks)} tasks; requires {minimum}",
+            )
+        required_task_types = requirements.get("task_types", [])
+        if not isinstance(required_task_types, list):
+            issues.append(f"manifest: {profile_name} task_types must be a list")
+            continue
+        available_task_types = {task.task_type for task in profile_tasks}
+        for task_type in required_task_types:
+            if str(task_type) not in available_task_types:
+                issues.append(
+                    f"profile {profile_name}: missing task_type {task_type!s}",
+                )
+
+    route_types = manifest.get("routes")
+    if isinstance(route_types, list):
+        available_routes = {task.task_type for task in tasks}
+        for route_type in route_types:
+            if str(route_type) not in available_routes:
+                issues.append(f"missing route task type: {route_type!s}")
+
+    dataset_version = str(manifest.get("dataset_version", ""))
+    if not dataset_version:
+        issues.append("manifest: dataset_version is required")
+    policy_version = str(manifest.get("policy_version", ""))
+    if not policy_version:
+        issues.append("manifest: policy_version is required")
+    return tuple(sorted(set(issues)))
 
 
 def representative_tasks(
@@ -87,7 +194,13 @@ def representative_tasks(
     return selected
 
 
-def calculate_suite_hash(tasks: list[EvalTask]) -> str:
+def calculate_suite_hash(
+    tasks: list[EvalTask],
+    *,
+    model_ids: list[str] | None = None,
+    policy: dict[str, Any] | None = None,
+    dataset_version: str | None = None,
+) -> str:
     payload = [
         {
             "id": task.id,
@@ -97,10 +210,20 @@ def calculate_suite_hash(tasks: list[EvalTask]) -> str:
             "image": task.image,
             "tools": task.tools,
             "grader": task.grader,
+            "dataset_version": task.dataset_version,
+            "policy": task.policy,
+            "route": task.route,
+            "questions": task.questions,
         }
         for task in tasks
     ]
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    metadata = {
+        "tasks": payload,
+        "model_ids": sorted(set(model_ids or [])),
+        "policy": policy or {},
+        "dataset_version": dataset_version or "",
+    }
+    canonical = json.dumps(metadata, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -315,13 +438,53 @@ class ReplayRunner:
                 }
                 if task.tools:
                     body["tools"] = task.tools
+                if task.profile == "text2image":
+                    body["modalities"] = ["text", "image"]
                 try:
-                    response = await self._http.post(
-                        "chat/completions",
-                        json=body,
-                        timeout=timeout_s,
-                    )
+                    if task.profile == "systemone" or task.route == "native_systemone":
+                        response = await self._http.post(
+                            "systemone",
+                            json={
+                                "model": model_id,
+                                "questions": task.questions
+                                or {
+                                    "sentiment": {
+                                        "type": "choice",
+                                        "instructions": "Choose positive or negative.",
+                                        "criteria": {
+                                            "positive": "Positive text",
+                                            "negative": "Negative text",
+                                        },
+                                    }
+                                },
+                            },
+                            timeout=timeout_s,
+                        )
+                    else:
+                        response = await self._http.post(
+                            "chat/completions",
+                            json=body,
+                            timeout=timeout_s,
+                        )
                     payload = response.json()
+                    if task.profile == "systemone" or task.route == "native_systemone":
+                        if not isinstance(payload, dict):
+                            return ReplayResult(
+                                task.id,
+                                model_id,
+                                False,
+                                0.0,
+                                f"HTTP {response.status_code}: invalid System One payload",
+                            )
+                        answer = json.dumps(payload, sort_keys=True)
+                        graded = grade_task(task, answer, timeout_s)
+                        return ReplayResult(
+                            task.id,
+                            model_id,
+                            graded.passed,
+                            graded.score,
+                            graded.detail,
+                        )
                     choices = payload.get("choices") if isinstance(payload, dict) else None
                     if not isinstance(choices, list) or not choices:
                         return ReplayResult(
@@ -391,6 +554,11 @@ def main() -> None:
     args = parser.parse_args()
 
     tasks = load_tasks(profile=args.profile)
+    manifest = load_suite_manifest()
+    replay_policy = {
+        "route": "bounded_representative_replay",
+        **dict(manifest["policy"]),
+    }
     timeout_s = args.timeout_s or 60.0
     answer = args.answer_file.read_text(encoding="utf-8") if args.answer_file is not None else ""
     output: list[dict[str, Any]] = []
@@ -445,7 +613,12 @@ def main() -> None:
     print(
         json.dumps(
             {
-                "suite_hash": calculate_suite_hash(tasks),
+                "suite_hash": calculate_suite_hash(
+                    tasks,
+                    model_ids=args.models,
+                    policy=replay_policy,
+                    dataset_version=str(manifest["dataset_version"]),
+                ),
                 "task_count": len(tasks),
                 "profiles": sorted({task.profile for task in tasks}),
                 "models": args.models or [],

@@ -1,0 +1,12 @@
+id: long-context-window
+profile: long-context
+task_type: chat
+dataset_version: "2026-11-28-p4-t8"
+route: chat_completions
+prompt: |
+  In one sentence, explain that large-context routing should preserve relevant repository details rather than only recent text.
+grader:
+  kind: contains
+  must_contain:
+    - relevant
+    - repository

@@ -60,8 +60,8 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | POST | `/governor/routes/{route_id}/outcome` | Record `eval` or `verified_human` downstream outcome |
 | POST | `/governor/outcomes/ingest` | Generic labeled-outcome adapter envelope with route ID, basis, label source and privacy |
 | GET | `/governor/outcomes/status` | Counts of explicit outcomes by basis, label source and privacy |
-| POST | `/governor/evals/replay` | Queue a bounded representative replay |
-| GET | `/governor/evals/replay` | List replay run status/results |
+| POST | `/governor/evals/replay` | Queue a bounded representative replay with suite/model/policy metadata |
+| GET | `/governor/evals/replay` | List replay run status/results plus dataset, policy and suite hash |
 | POST | `/governor/evals/replay/{run_id}/run` | Execute a queued replay |
 | POST | `/governor/evals/replay/{run_id}/cancel` | Cancel a running replay |
 | GET | `/governor/experiments` | Shadow/canary/rollback runtime state |
