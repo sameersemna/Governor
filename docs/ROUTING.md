@@ -106,6 +106,9 @@ Shadow mode is observation-only. Canary mode uses a deterministic session bucket
 enabled only after the configured minimum number of labeled outcomes; labeled HTTP success
 is excluded. Failure-rate rollback uses `canary_rollback_failure_rate` and
 `canary_rollback_window_s` over explicit eval or verified-human outcomes.
+Canary stages are configurable (`canary_stages`) and advance through minimum labeled,
+minimum exposure and failure-rate guardrails. Human approval is required by default.
+Configure, approval, advancement and rollback transitions are retained for audit.
 Shadow sampling is bounded by `shadow_ttl_s`, `shadow_budget_per_hour`,
 `shadow_budget_window_s`, `shadow_sample_rate`, and `shadow_allowed_profiles`.
 It strips tools, tool choice and multimodal payload fields before a free-chat candidate call;

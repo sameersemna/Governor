@@ -31,3 +31,14 @@ def test_config_validation_rejects_invalid_weight_sum_regex_and_duplicate_chain(
     assert any("weights" in issue for issue in issues)
     assert any("catalog.rules" in issue for issue in issues)
     assert any("decision.chain" in issue for issue in issues)
+
+
+def test_config_validation_rejects_unordered_canary_stages(
+    cfg: GovernorConfig,
+) -> None:
+    raw = cfg.model_dump(mode="python")
+    raw["decision"]["canary_stages"] = [0.10, 0.01, 0.10]
+
+    issues = validate_governor_config(raw)
+
+    assert any("canary_stages" in issue for issue in issues)

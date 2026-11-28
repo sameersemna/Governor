@@ -20,6 +20,9 @@ from governor.db.models import (
     Upstream,
 )
 from governor.db.models import (
+    ExperimentTransition as ExperimentTransitionRow,
+)
+from governor.db.models import (
     RouteOutcome as RouteOutcomeRow,
 )
 from governor.db.models import (
@@ -358,6 +361,64 @@ class EvalRepository:
                         score=float(row.score),
                         at=row.at.timestamp(),
                     )
+                    for row in rows
+                ]
+        except Exception:
+            return []
+
+
+class ExperimentTransitionRepository:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def insert(
+        self,
+        *,
+        mode: str,
+        kind: str,
+        from_percent: float,
+        to_percent: float,
+        reason: str,
+        approved_by: str | None,
+        at: float,
+    ) -> None:
+        try:
+            async with self._session_factory() as session:
+                session.add(
+                    ExperimentTransitionRow(
+                        mode=mode,
+                        kind=kind,
+                        from_percent=max(0.0, min(1.0, from_percent)),
+                        to_percent=max(0.0, min(1.0, to_percent)),
+                        reason=reason,
+                        approved_by=approved_by,
+                        at=datetime.fromtimestamp(at, UTC),
+                    )
+                )
+                await session.commit()
+        except Exception:
+            return
+
+    async def list_recent(self, limit: int = 10000) -> list[dict[str, object]]:
+        try:
+            async with self._session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(ExperimentTransitionRow)
+                        .order_by(desc(ExperimentTransitionRow.at))
+                        .limit(limit)
+                    )
+                ).scalars()
+                return [
+                    {
+                        "mode": row.mode,
+                        "kind": row.kind,
+                        "from_percent": float(row.from_percent),
+                        "to_percent": float(row.to_percent),
+                        "reason": row.reason,
+                        "approved_by": row.approved_by,
+                        "at": row.at.timestamp(),
+                    }
                     for row in rows
                 ]
         except Exception:

@@ -150,6 +150,19 @@ class ShadowEvidence(Base):
     at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
 
 
+class ExperimentTransition(Base):
+    __tablename__ = "experiment_transitions"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    mode: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    from_percent: Mapped[float] = mapped_column(Float, nullable=False)
+    to_percent: Mapped[float] = mapped_column(Float, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
 class EvalRun(Base):
     __tablename__ = "eval_runs"
 

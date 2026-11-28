@@ -556,6 +556,15 @@ async def chat_completions(
             ),
             rollback_active=bool(runtime_experiment.get("rollback_active", False)),
         )
+        human_required = bool(
+            runtime_experiment.get(
+                "canary_require_human_approval",
+                cfg.decision.canary_require_human_approval,
+            )
+        )
+        human_approved = bool(runtime_experiment.get("canary_human_approved", True))
+        if human_required and not human_approved:
+            canary_enabled = False
     if experiment_mode not in {"task_scores", "canary"} or (
         experiment_mode == "canary" and not canary_enabled
     ):
@@ -802,6 +811,10 @@ async def chat_completions(
     fallbacks = [] if x_governor_model else route.fallbacks
     upstream_body = dict(body)
     upstream_body["model"] = primary
+    if experiment_mode == "canary" and canary_enabled:
+        runtime_experiment["canary_exposure_count"] = (
+            int(runtime_experiment.get("canary_exposure_count") or 0) + 1
+        )
     if (
         experiment_mode == "shadow"
         and primary

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from governor.router.experiments import (
     OutcomeSample,
+    advance_canary_stage,
     canary_is_enabled,
     rollback_recommended,
     shadow_should_sample,
@@ -105,3 +106,46 @@ def test_shadow_gate_is_deterministic_and_respects_sample_rate() -> None:
     }
     assert shadow_should_sample(**kwargs) is False
     assert shadow_should_sample(**{**kwargs, "sample_rate": 1.0}) is True
+
+
+def test_canary_stage_advancement_requires_guardrails_and_human_approval() -> None:
+    kwargs = {
+        "current_percent": 0.01,
+        "stages": [0.01, 0.05, 0.10],
+        "labeled_samples": 100,
+        "exposure_count": 100,
+        "failure_rate": 0.10,
+        "minimum_samples": 100,
+        "minimum_exposure": 100,
+        "failure_rate_threshold": 0.20,
+        "rollback_active": False,
+        "human_approved": True,
+    }
+
+    percent, reason = advance_canary_stage(**kwargs)
+    assert percent == 0.05
+    assert reason == "advanced"
+
+    percent, reason = advance_canary_stage(
+        **{**kwargs, "labeled_samples": 99},
+    )
+    assert percent == 0.01
+    assert "labeled" in reason
+
+    percent, reason = advance_canary_stage(
+        **{**kwargs, "exposure_count": 99},
+    )
+    assert percent == 0.01
+    assert "exposure" in reason
+
+    percent, reason = advance_canary_stage(
+        **{**kwargs, "failure_rate": 0.25},
+    )
+    assert percent == 0.01
+    assert "failure" in reason
+
+    percent, reason = advance_canary_stage(
+        **{**kwargs, "human_approved": False},
+    )
+    assert percent == 0.01
+    assert "human" in reason

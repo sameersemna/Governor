@@ -26,6 +26,39 @@ class ShadowEvidence:
     at: float
 
 
+def advance_canary_stage(
+    *,
+    current_percent: float,
+    stages: Sequence[float],
+    labeled_samples: int,
+    exposure_count: int,
+    failure_rate: float,
+    minimum_samples: int,
+    minimum_exposure: int,
+    failure_rate_threshold: float,
+    rollback_active: bool,
+    human_approved: bool,
+) -> tuple[float, str]:
+    if rollback_active:
+        return max(0.0, current_percent), "rollback_active"
+    if labeled_samples < max(0, minimum_samples):
+        return max(0.0, current_percent), "minimum_labeled_samples_not_met"
+    if exposure_count < max(0, minimum_exposure):
+        return max(0.0, current_percent), "minimum_exposure_not_met"
+    if failure_rate >= max(0.0, min(1.0, failure_rate_threshold)):
+        return max(0.0, current_percent), "failure_rate_guardrail"
+    normalized_stages = sorted({max(0.0, min(1.0, float(stage))) for stage in stages})
+    next_stage = next(
+        (stage for stage in normalized_stages if stage > current_percent),
+        None,
+    )
+    if next_stage is None:
+        return max(0.0, min(1.0, current_percent)), "complete"
+    if not human_approved:
+        return max(0.0, current_percent), "human_approval_required"
+    return next_stage, "advanced"
+
+
 def shadow_should_sample(
     *,
     profile: str,

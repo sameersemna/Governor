@@ -86,6 +86,7 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert '"/governor/evals/replay"' in html
     assert 'id="experiment-status"' in html
     assert '"/governor/experiments"' in html
+    assert "/governor/experiments/canary/approve" in html or "canary/approve" in html
     assert 'id="shadow-evidence-status"' in html
     assert '"/governor/experiments/shadow/evidence"' in html
     assert 'id="calibration-status"' in html

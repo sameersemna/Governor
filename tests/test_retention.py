@@ -24,6 +24,7 @@ def test_retention_cutoffs_are_derived_from_config(cfg: GovernorConfig) -> None:
     assert cutoffs.score_snapshot_at < now
     assert cutoffs.route_outcome_at < now
     assert cutoffs.shadow_evidence_at < now
+    assert cutoffs.experiment_transition_at < now
 
 
 async def test_admin_retention_status_and_manual_purge(

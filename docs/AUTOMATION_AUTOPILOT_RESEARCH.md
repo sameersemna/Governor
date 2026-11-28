@@ -169,6 +169,8 @@ promotion require explicit human ownership.
     - Keep static/statistical guardrails, minimum exposure and rollback windows.
     - Start in observation-only shadow mode.
     - Move to shadow/canary/rollback automatically only under preapproved metric classes.
+    - Implemented staged canary exposure, minimum labeled/exposure/failure guardrails,
+      explicit approval and persisted configure/approve/advance/rollback transitions.
     - Require human approval for promotion of a new provider or new evaluator.
 
 ### Tier 2: closed-loop optimization

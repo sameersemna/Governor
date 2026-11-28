@@ -66,6 +66,8 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | POST | `/governor/evals/replay/{run_id}/cancel` | Cancel a running replay |
 | GET | `/governor/experiments` | Shadow/canary/rollback runtime state |
 | POST | `/governor/experiments/canary` | Configure bounded canary holdout |
+| POST | `/governor/experiments/canary/approve` | Grant explicit human promotion approval |
+| POST | `/governor/experiments/canary/advance` | Advance only after labeled/exposure/failure guardrails |
 | POST | `/governor/experiments/shadow` | Enable observation-only shadow mode |
 | GET | `/governor/experiments/shadow/evidence` | Recent persisted off-path candidate evidence |
 | POST | `/governor/experiments/rollback` | Roll back routing experiments to task scores |

@@ -241,6 +241,21 @@ async def test_admin_experiment_controls_report_safe_canary_defaults(
             "/governor/experiments/canary",
             json={"percent": 1.5, "minimum_samples": 100},
         )
+        configured_canary = await client.post(
+            "/governor/experiments/canary",
+            json={
+                "percent": 0.01,
+                "minimum_samples": 100,
+                "stages": [0.01, 0.05, 0.10],
+                "minimum_exposure": 100,
+                "human_approved": False,
+            },
+        )
+        blocked_advance = await client.post("/governor/experiments/canary/advance")
+        approved = await client.post(
+            "/governor/experiments/canary/approve",
+            json={"approved_by": "test-operator"},
+        )
         shadow = await client.post(
             "/governor/experiments/shadow",
             json={
@@ -257,6 +272,12 @@ async def test_admin_experiment_controls_report_safe_canary_defaults(
     assert status.json()["canary_percent"] == 0.0
     assert status.json()["rollback_active"] is False
     assert invalid.status_code == 422
+    assert configured_canary.status_code == 200
+    assert configured_canary.json()["canary_stages"] == [0.01, 0.05, 0.10]
+    assert blocked_advance.status_code == 200
+    assert blocked_advance.json()["reason"] == "human_approval_required"
+    assert approved.status_code == 200
+    assert approved.json()["canary_human_approved"] is True
     assert shadow.status_code == 200
     assert shadow.json()["mode"] == "shadow"
     assert shadow.json()["shadow_budget_per_hour"] == 10

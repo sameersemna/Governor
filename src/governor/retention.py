@@ -13,6 +13,7 @@ from governor.config import StorageConfig
 from governor.db.models import (
     EvalResult,
     EvalRun,
+    ExperimentTransition,
     HealthEvent,
     ProbeResult,
     RequestLog,
@@ -32,6 +33,7 @@ class RetentionCutoffs:
     score_snapshot_at: datetime
     route_outcome_at: datetime
     shadow_evidence_at: datetime
+    experiment_transition_at: datetime
     eval_at: datetime
 
 
@@ -44,6 +46,7 @@ class RetentionPurgeSummary:
     score_snapshots: int = 0
     route_outcomes: int = 0
     shadow_evidence: int = 0
+    experiment_transitions: int = 0
     eval_results: int = 0
     eval_runs: int = 0
 
@@ -59,6 +62,7 @@ def retention_cutoffs(storage: StorageConfig, now: datetime) -> RetentionCutoffs
         score_snapshot_at=now - timedelta(days=storage.score_snapshot_retention_days),
         route_outcome_at=now - timedelta(days=storage.route_outcome_retention_days),
         shadow_evidence_at=now - timedelta(days=storage.shadow_evidence_retention_days),
+        experiment_transition_at=now - timedelta(days=storage.experiment_transition_retention_days),
         eval_at=now - timedelta(days=storage.eval_retention_days),
     )
 
@@ -111,6 +115,12 @@ class RetentionRepository:
                 ShadowEvidence,
                 ShadowEvidence.at,
                 cutoffs.shadow_evidence_at,
+            )
+            counts["experiment_transitions"] = await self._delete(
+                session,
+                ExperimentTransition,
+                ExperimentTransition.at,
+                cutoffs.experiment_transition_at,
             )
             counts["eval_results"] = await self._delete(
                 session,

@@ -25,7 +25,11 @@ from governor.outcomes import OutcomeEnvelope, validate_outcome_envelope
 from governor.probes import run_liveness_probe
 from governor.retention import retention_cutoffs
 from governor.router.calibration import calibration_summary
-from governor.router.experiments import OutcomeSample, rollback_recommended
+from governor.router.experiments import (
+    OutcomeSample,
+    advance_canary_stage,
+    rollback_recommended,
+)
 
 router = APIRouter()
 
@@ -63,6 +67,14 @@ class CanaryRequest(BaseModel):
     percent: float = Field(ge=0.0, le=1.0)
     minimum_samples: int = Field(default=100, ge=1)
     model_id: str = ""
+    stages: list[float] = Field(default_factory=lambda: [0.01, 0.05, 0.10, 0.25, 0.50, 1.0])
+    minimum_exposure: int = Field(default=100, ge=1)
+    human_approved: bool = False
+    approved_by: str = ""
+
+
+class CanaryApproveRequest(BaseModel):
+    approved_by: str = Field(min_length=1)
 
 
 class ShadowRequest(BaseModel):
@@ -98,6 +110,41 @@ def _authorized(request: Request) -> bool:
 def _guard(request: Request) -> None:
     if not _authorized(request):
         raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+async def _record_experiment_transition(
+    state: Any,
+    *,
+    mode: str,
+    kind: str,
+    from_percent: float,
+    to_percent: float,
+    reason: str,
+    approved_by: str | None = None,
+) -> None:
+    at = time.time()
+    state.experiment_transitions.append(
+        {
+            "mode": mode,
+            "kind": kind,
+            "from_percent": max(0.0, min(1.0, from_percent)),
+            "to_percent": max(0.0, min(1.0, to_percent)),
+            "reason": reason,
+            "approved_by": approved_by,
+            "at": at,
+        }
+    )
+    repository = getattr(state, "experiment_transition_repository", None)
+    if repository is not None:
+        await repository.insert(
+            mode=mode,
+            kind=kind,
+            from_percent=from_percent,
+            to_percent=to_percent,
+            reason=reason,
+            approved_by=approved_by,
+            at=at,
+        )
 
 
 @router.get("/governor/alerts/status")
@@ -545,9 +592,18 @@ async def record_downstream_outcome(
             minimum_samples=minimum_samples,
             failure_rate_threshold=threshold,
         ):
+            old_percent = float(state.experiment_state.get("canary_percent") or 0.0)
             state.experiment_state["rollback_active"] = True
             state.experiment_state["mode"] = "task_scores"
             state.experiment_state["canary_percent"] = 0.0
+            await _record_experiment_transition(
+                state,
+                mode="rollback",
+                kind="guardrail",
+                from_percent=old_percent,
+                to_percent=0.0,
+                reason="labeled_failure_rate_guardrail",
+            )
     outcome_repository = getattr(state, "route_outcome_repository", None)
     if outcome_repository is not None:
         await outcome_repository.insert(
@@ -822,19 +878,157 @@ async def decision_graph(request: Request) -> dict[str, Any]:
 async def experiment_status(request: Request) -> dict[str, Any]:
     _guard(request)
     state = request.app.state.gov
-    return dict(state.experiment_state)
+    transitions = list(state.experiment_transitions)
+    repository = getattr(state, "experiment_transition_repository", None)
+    if repository is not None:
+        try:
+            durable = await repository.list_recent(limit=1000)
+            transitions.extend(dict(row) for row in durable)
+        except Exception:
+            pass
+    unique: dict[str, dict[str, Any]] = {}
+    for transition in reversed(transitions):
+        key = (
+            f"{transition.get('at')}:{transition.get('kind')}:"
+            f"{transition.get('from_percent')}:{transition.get('to_percent')}"
+        )
+        unique.setdefault(key, dict(transition))
+    recent = sorted(
+        unique.values(),
+        key=lambda row: float(row.get("at", 0.0)),
+        reverse=True,
+    )[:50]
+    return {
+        **dict(state.experiment_state),
+        "transitions": recent,
+    }
 
 
 @router.post("/governor/experiments/canary")
 async def configure_canary(request: Request, body: CanaryRequest) -> dict[str, Any]:
     _guard(request)
     state = request.app.state.gov
+    stages = sorted(set(max(0.0, min(1.0, stage)) for stage in body.stages))
+    if not stages or stages != sorted(set(stages)):
+        raise HTTPException(
+            status_code=400,
+            detail="Canary stages must be non-empty and ascending",
+        )
+    if body.percent not in stages:
+        stages.append(body.percent)
+        stages.sort()
+    old_percent = float(state.experiment_state.get("canary_percent") or 0.0)
     state.experiment_state["mode"] = "canary"
     state.experiment_state["canary_percent"] = body.percent
     state.experiment_state["minimum_samples"] = body.minimum_samples
     state.experiment_state["canary_model_id"] = body.model_id
     state.experiment_state["rollback_active"] = False
+    state.experiment_state["canary_stages"] = stages
+    state.experiment_state["canary_minimum_exposure"] = body.minimum_exposure
+    state.experiment_state["canary_human_approved"] = body.human_approved
+    state.experiment_state["canary_human_approved_by"] = (
+        body.approved_by if body.human_approved and body.approved_by else ""
+    )
+    state.experiment_state["canary_exposure_count"] = 0
+    state.experiment_state["canary_advance_reason"] = "configured"
+    await _record_experiment_transition(
+        state,
+        mode="canary",
+        kind="configure",
+        from_percent=old_percent,
+        to_percent=body.percent,
+        reason="canary_configured",
+        approved_by=body.approved_by if body.human_approved else None,
+    )
     return dict(state.experiment_state)
+
+
+@router.post("/governor/experiments/canary/approve")
+async def approve_canary(
+    request: Request,
+    body: CanaryApproveRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    state.experiment_state["canary_human_approved"] = True
+    state.experiment_state["canary_human_approved_by"] = body.approved_by
+    state.experiment_state["canary_advance_reason"] = "human_approved"
+    await _record_experiment_transition(
+        state,
+        mode="canary",
+        kind="approve",
+        from_percent=float(state.experiment_state.get("canary_percent") or 0.0),
+        to_percent=float(state.experiment_state.get("canary_percent") or 0.0),
+        reason="human_approval_granted",
+        approved_by=body.approved_by,
+    )
+    return dict(state.experiment_state)
+
+
+@router.post("/governor/experiments/canary/advance")
+async def advance_canary(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if state.experiment_state.get("mode") != "canary":
+        raise HTTPException(status_code=409, detail="Canary mode is not active")
+    if bool(state.experiment_state.get("canary_require_human_approval", True)) and not bool(
+        state.experiment_state.get("canary_human_approved", False)
+    ):
+        state.experiment_state["canary_advance_reason"] = "human_approval_required"
+        return {
+            **dict(state.experiment_state),
+            "reason": "human_approval_required",
+        }
+
+    labeled_samples = len(state.calibration_pairs)
+    outcome_repository = getattr(state, "route_outcome_repository", None)
+    if outcome_repository is not None:
+        with suppress(Exception):
+            labeled_samples = max(
+                labeled_samples,
+                len(await outcome_repository.list_recent(limit=10000)),
+            )
+    now = time.time()
+    window_s = int(state.experiment_state.get("rollback_window_s") or 3600)
+    windowed = [
+        outcome for outcome, at in state.route_outcome_samples if now - window_s <= at <= now
+    ]
+    failure_rate = 1.0 - sum(windowed) / len(windowed) if windowed else 0.0
+    current_percent = float(state.experiment_state.get("canary_percent") or 0.0)
+    next_percent, reason = advance_canary_stage(
+        current_percent=current_percent,
+        stages=[
+            float(stage) for stage in state.experiment_state.get("canary_stages", [current_percent])
+        ],
+        labeled_samples=labeled_samples,
+        exposure_count=int(state.experiment_state.get("canary_exposure_count") or 0),
+        failure_rate=max(0.0, min(1.0, failure_rate)),
+        minimum_samples=int(state.experiment_state.get("minimum_samples") or 100),
+        minimum_exposure=int(state.experiment_state.get("canary_minimum_exposure") or 100),
+        failure_rate_threshold=float(state.experiment_state.get("rollback_failure_rate") or 0.20),
+        rollback_active=bool(state.experiment_state.get("rollback_active", False)),
+        human_approved=bool(state.experiment_state.get("canary_human_approved", False)),
+    )
+    state.experiment_state["canary_percent"] = next_percent
+    state.experiment_state["canary_advance_reason"] = reason
+    if next_percent != current_percent:
+        await _record_experiment_transition(
+            state,
+            mode="canary",
+            kind="advance",
+            from_percent=current_percent,
+            to_percent=next_percent,
+            reason=reason,
+            approved_by=(
+                str(state.experiment_state["canary_human_approved_by"])
+                if state.experiment_state["canary_human_approved_by"]
+                else None
+            ),
+        )
+    return {
+        **dict(state.experiment_state),
+        "reason": reason,
+    }
 
 
 @router.post("/governor/experiments/shadow")
@@ -901,9 +1095,18 @@ async def shadow_evidence_status(request: Request) -> dict[str, Any]:
 async def rollback_experiment(request: Request) -> dict[str, Any]:
     _guard(request)
     state = request.app.state.gov
+    old_percent = float(state.experiment_state.get("canary_percent") or 0.0)
     state.experiment_state["mode"] = "task_scores"
     state.experiment_state["canary_percent"] = 0.0
     state.experiment_state["rollback_active"] = True
+    await _record_experiment_transition(
+        state,
+        mode="rollback",
+        kind="rollback",
+        from_percent=old_percent,
+        to_percent=0.0,
+        reason="human_or_guardrail_rollback",
+    )
     return dict(state.experiment_state)
 
 
@@ -1199,6 +1402,7 @@ async def storage_status(request: Request) -> dict[str, Any]:
             "score_snapshot_retention_days": state.cfg.storage.score_snapshot_retention_days,
             "route_outcome_retention_days": state.cfg.storage.route_outcome_retention_days,
             "shadow_evidence_retention_days": state.cfg.storage.shadow_evidence_retention_days,
+            "experiment_transition_retention_days": state.cfg.storage.experiment_transition_retention_days,
             "eval_retention_days": state.cfg.storage.eval_retention_days,
             "purge_interval_s": state.cfg.storage.purge_interval_s,
         },
@@ -1210,6 +1414,7 @@ async def storage_status(request: Request) -> dict[str, Any]:
             "score_snapshots": cutoffs.score_snapshot_at.isoformat(),
             "route_outcomes": cutoffs.route_outcome_at.isoformat(),
             "shadow_evidence": cutoffs.shadow_evidence_at.isoformat(),
+            "experiment_transitions": cutoffs.experiment_transition_at.isoformat(),
             "evals": cutoffs.eval_at.isoformat(),
         },
         "last_purge_at": state.last_retention_purge or None,
@@ -1240,6 +1445,7 @@ async def purge_storage(request: Request) -> dict[str, Any]:
         "score_snapshots": summary.score_snapshots,
         "route_outcomes": summary.route_outcomes,
         "shadow_evidence": summary.shadow_evidence,
+        "experiment_transitions": summary.experiment_transitions,
         "eval_results": summary.eval_results,
         "eval_runs": summary.eval_runs,
     }
@@ -1926,6 +2132,8 @@ canvas { width:100%!important;height:100%!important; }
       <div class="toolbar">
         <button class="icon-button" id="experiment-shadow" type="button">Enable shadow</button>
         <button class="icon-button" id="experiment-canary" type="button">Enable 10% canary</button>
+        <button class="icon-button" id="experiment-canary-approve" type="button">Approve stage</button>
+        <button class="icon-button" id="experiment-canary-advance" type="button">Advance stage</button>
         <button class="icon-button" id="experiment-rollback" type="button">Rollback</button>
       </div>
       <div id="experiment-status" class="kv-list"><div class="empty-state">Loading experiment status</div></div>
@@ -2638,6 +2846,9 @@ async function refreshExperiments(){
       configRow("Canary",`${Math.round((status.canary_percent||0)*100)}%`),
       configRow("Minimum samples",String(status.minimum_samples||100)),
       configRow("Rollback",status.rollback_active?"active":"inactive"),
+      configRow("Canary exposure",String(status.canary_exposure_count||0)),
+      configRow("Human approval",status.canary_human_approved?"approved":"required"),
+      configRow("Recent transition",(status.transitions&&status.transitions[0]?.reason)||"none"),
       configRow("Shadow rate",`${Math.round((status.shadow_sample_rate||0)*100)}%`),
       configRow("Shadow budget",`${status.shadow_budget_used||0}/${status.shadow_budget_per_hour||0}`),
       configRow("Shadow profiles",(status.shadow_allowed_profiles||[]).join(", ")||"none"),
@@ -2842,6 +3053,8 @@ document.getElementById("replay-run").addEventListener("click",runReplay);
 document.getElementById("replay-cancel").addEventListener("click",cancelReplay);
 document.getElementById("experiment-shadow").addEventListener("click",()=>setExperiment("/governor/experiments/shadow"));
 document.getElementById("experiment-canary").addEventListener("click",()=>setExperiment("/governor/experiments/canary",{percent:0.10,minimum_samples:100}));
+document.getElementById("experiment-canary-approve").addEventListener("click",()=>setExperiment("/governor/experiments/canary/approve",{approved_by:"operations-ui"}));
+document.getElementById("experiment-canary-advance").addEventListener("click",()=>setExperiment("/governor/experiments/canary/advance"));
 document.getElementById("experiment-rollback").addEventListener("click",()=>setExperiment("/governor/experiments/rollback"));
 document.getElementById("decision-trace-table").addEventListener("click",event=>{
   const routeButton=event.target.closest("[data-route]");

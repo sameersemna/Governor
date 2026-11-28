@@ -26,6 +26,9 @@ shadow/canary controls.
   candidate identity, status, latency and a result hash.
 - Canary mode changes routing only for a deterministic sample after the minimum labeled
   sample threshold. An exact canary model or the measured-score sample may be used.
+- Canary progression is staged and advances only after labeled samples, exposure count,
+  failure-rate guardrails and explicit human approval are satisfied. Promotion and rollback
+  transitions are persisted for audit.
 - Canary rollback uses only labeled windowed outcomes and configured failure thresholds.
   Rollback is a runtime control and never relies on HTTP success alone.
 - Replay and experiment traffic are off the normal request fallback path and remain disabled

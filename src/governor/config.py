@@ -103,6 +103,10 @@ class DecisionConfig(BaseModel):
     canary_minimum_samples: int = Field(default=100, ge=1)
     canary_rollback_failure_rate: float = Field(default=0.20, ge=0.0, le=1.0)
     canary_rollback_window_s: int = Field(default=3600, ge=60)
+    canary_stages: list[float] = Field(default_factory=lambda: [0.01, 0.05, 0.10, 0.25, 0.50, 1.0])
+    canary_minimum_exposure: int = Field(default=100, ge=1)
+    canary_auto_promote: bool = False
+    canary_require_human_approval: bool = True
     shadow_sample_rate: float = Field(default=0.01, ge=0.0, le=1.0)
     shadow_budget_per_hour: int = Field(default=100, ge=0)
     shadow_budget_window_s: int = Field(default=3600, ge=60)
@@ -177,6 +181,7 @@ class StorageConfig(BaseModel):
     score_snapshot_retention_days: int = Field(default=365, ge=1)
     route_outcome_retention_days: int = Field(default=365, ge=1)
     shadow_evidence_retention_days: int = Field(default=30, ge=1)
+    experiment_transition_retention_days: int = Field(default=365, ge=1)
     eval_retention_days: int = Field(default=365, ge=1)
     purge_interval_s: int = Field(default=86400, ge=60)
 
@@ -319,6 +324,13 @@ def validate_governor_config(raw: dict[str, Any]) -> tuple[str, ...]:
         issues.append("health.circuit.open_for_s: must be at least 1")
     if cfg.routing.ttft_deadline_s <= 0:
         issues.append("routing.ttft_deadline_s: must be positive")
+    canary_stages = cfg.decision.canary_stages
+    if (
+        not canary_stages
+        or any(stage < 0.0 or stage > 1.0 for stage in canary_stages)
+        or canary_stages != sorted(set(canary_stages))
+    ):
+        issues.append("decision.canary_stages: stages must be non-empty, unique and ascending")
     unknown_shadow_profiles = sorted(
         profile_name
         for profile_name in cfg.decision.shadow_allowed_profiles

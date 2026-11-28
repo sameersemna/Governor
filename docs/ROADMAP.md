@@ -123,7 +123,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   with versioned datasets, prompts, graders, model identities and policy.
 - [x] **P4-T9 Shadow traffic** — add side-effect-free shadow sampling, budgets, TTL, allowed
   profiles and persisted candidate evidence.
-- [ ] **P4-T10 Canary controller** — progressive shadow/canary/rollback with minimum exposure,
+- [x] **P4-T10 Canary controller** — progressive shadow/canary/rollback with minimum exposure,
   statistical/operational guardrails and human-gated promotion for new providers/evaluators.
 - [ ] **P4-T11 Statistical score recalibration** — recompute quality/reliability/latency/cost
   with sample counts and confidence; version priors and policy weights.

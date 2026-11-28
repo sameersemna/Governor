@@ -24,6 +24,7 @@ from governor.db import create_database_engine
 from governor.db.repositories import (
     CatalogRepository,
     EvalRepository,
+    ExperimentTransitionRepository,
     ProbeRepository,
     RequestLogRepository,
     RouteOutcomeRepository,
@@ -97,6 +98,7 @@ class AppState:
         self.replay_tasks: dict[str, asyncio.Task[None]] = {}
         self.shadow_evidence: dict[str, dict[str, Any]] = {}
         self.shadow_tasks: dict[str, asyncio.Task[None]] = {}
+        self.experiment_transitions: list[dict[str, Any]] = []
         shadow_started_at = time.time()
         self.experiment_state: dict[str, Any] = {
             "mode": cfg.decision.route_integration,
@@ -106,6 +108,14 @@ class AppState:
             "rollback_active": False,
             "rollback_failure_rate": cfg.decision.canary_rollback_failure_rate,
             "rollback_window_s": cfg.decision.canary_rollback_window_s,
+            "canary_stages": list(cfg.decision.canary_stages),
+            "canary_minimum_exposure": cfg.decision.canary_minimum_exposure,
+            "canary_auto_promote": cfg.decision.canary_auto_promote,
+            "canary_require_human_approval": cfg.decision.canary_require_human_approval,
+            "canary_human_approved": False,
+            "canary_human_approved_by": "",
+            "canary_exposure_count": 0,
+            "canary_advance_reason": "configured",
             "shadow_sample_rate": cfg.decision.shadow_sample_rate,
             "shadow_budget_per_hour": cfg.decision.shadow_budget_per_hour,
             "shadow_budget_window_s": cfg.decision.shadow_budget_window_s,
@@ -171,6 +181,11 @@ class AppState:
         )
         self.shadow_evidence_repository = (
             ShadowEvidenceRepository(self.database_engine)
+            if self.database_engine is not None
+            else None
+        )
+        self.experiment_transition_repository = (
+            ExperimentTransitionRepository(self.database_engine)
             if self.database_engine is not None
             else None
         )
@@ -416,6 +431,17 @@ def create_app(
             except Exception as exc:
                 structlog.get_logger("governor.db").warning(
                     "shadow_evidence_startup_load.degraded",
+                    error_type=type(exc).__name__,
+                )
+        transition_repository = getattr(state, "experiment_transition_repository", None)
+        if transition_repository is not None:
+            try:
+                state.experiment_transitions = [
+                    dict(row) for row in await transition_repository.list_recent(limit=10000)
+                ]
+            except Exception as exc:
+                structlog.get_logger("governor.db").warning(
+                    "experiment_transition_startup_load.degraded",
                     error_type=type(exc).__name__,
                 )
         await state.telemetry.start()
