@@ -119,6 +119,9 @@ def select_route(
         if profile.requires.vision and not effective_vision:
             reasons.add("missing vision")
             continue
+        if profile.requires.search and not model.capabilities.search:
+            reasons.add("missing search")
+            continue
         if profile.requires.text2image and not effective_image_output:
             reasons.add("missing image output")
             continue

@@ -56,6 +56,7 @@ class Requirements(BaseModel):
     tools: bool = False
     vision: bool = False
     min_context: int = 0
+    search: bool = False
     text2image: bool = False
     systemone: bool = False
 

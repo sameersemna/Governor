@@ -90,6 +90,13 @@ profiles:
     allow_paid: false
     reasoning_effort: medium
     weights: { quality: 0.50, reliability: 0.25, latency: 0.15, cost: 0.10 }
+  research:
+    description: Search-capable research and source synthesis across chat models.
+    requires: { search: true }
+    pattern: single
+    allow_paid: false
+    reasoning_effort: medium
+    weights: { quality: 0.55, reliability: 0.20, latency: 0.15, cost: 0.10 }
 
 # Hand-set priors (0..1) for quality per profile. Applied by fnmatch on model id.
 # These only seed the ranking; evals and live telemetry take over as data arrives.
@@ -132,6 +139,11 @@ priors:
     '*qwen3-coder*': 0.82
     '*deepseek-v4*': 0.80
     '*kimi-k3*': 0.78
+    '*': 0.50
+  research:
+    '*gemini*': 0.90
+    '*sonar*': 0.88
+    '*perplexity*': 0.86
     '*': 0.50
 
 # ---------------------------------------------------------------------------

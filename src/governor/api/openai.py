@@ -501,15 +501,21 @@ async def chat_completions(
                 if canary_model is not None
                 else False
             )
+            canary_search = canary_model.capabilities.search if canary_model is not None else False
             canary_valid = (
                 canary_model is not None
                 and canary_model.cls == "chat"
                 and (canary_model.tier == "free" or cfg.profiles[profile].allow_paid)
                 and (not cfg.profiles[profile].requires.tools or canary_tools)
                 and (not cfg.profiles[profile].requires.vision or canary_vision)
+                and (not cfg.profiles[profile].requires.search or canary_search)
                 and (not features.has_images or canary_vision)
                 and (not features.has_tools or canary_tools)
                 and (effective_canary_health is None or is_routable(effective_canary_health, now))
+                and (
+                    not cfg.profiles[profile].requires.min_context
+                    or canary_model.context >= cfg.profiles[profile].requires.min_context
+                )
                 and (
                     not canary_model.context
                     or canary_model.context
@@ -550,6 +556,7 @@ async def chat_completions(
             else False
         )
         forced_image_output = forced.capabilities.image_output if forced is not None else False
+        forced_search = forced.capabilities.search if forced is not None else False
         required_tokens = int(
             features.est_prompt_tokens * cfg.routing.context_safety_margin
             + (features.max_tokens or 0)
@@ -565,6 +572,14 @@ async def chat_completions(
             or (cfg.profiles[profile].requires.vision and not forced_vision)
             or (cfg.profiles[profile].requires.text2image and not forced_image_output)
             or (cfg.profiles[profile].requires.systemone and forced.cls != "decision")
+            or (cfg.profiles[profile].requires.search and not forced_search)
+            or (
+                cfg.profiles[profile].requires.min_context
+                and (
+                    not forced.context
+                    or forced.context < cfg.profiles[profile].requires.min_context
+                )
+            )
             or (features.has_images and not forced_vision)
             or (features.has_tools and not forced_tools)
             or (forced.context and forced.context < required_tokens)

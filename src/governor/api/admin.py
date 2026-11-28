@@ -846,6 +846,7 @@ async def safe_config(request: Request) -> dict[str, Any]:
                     "tools": profile.requires.tools,
                     "vision": profile.requires.vision,
                     "min_context": profile.requires.min_context,
+                    "search": profile.requires.search,
                 },
             }
             for name, profile in cfg.profiles.items()
@@ -1414,6 +1415,9 @@ canvas { width:100%!important;height:100%!important; }
           <div class="chat-profile-options" id="chat-agent-panel" hidden>
             <span class="muted">Agent · tool-calling chat models · preserve tool state across fallbacks</span>
           </div>
+          <div class="chat-profile-options" id="chat-research-panel" hidden>
+            <span class="muted">Research · search-capable chat models · source-aware synthesis</span>
+          </div>
           <div class="chat-image-preview" id="chat-image-preview" hidden aria-label="Generated image preview"></div>
           <div class="chat-input-row">
             <textarea class="chat-textarea" id="chat-prompt" rows="2" placeholder="Message a Governor profile..." aria-label="Chat prompt"></textarea>
@@ -1934,14 +1938,17 @@ function updateChatProfileUI(){
   const systemone=chatProfile==="systemone";
   const text2image=chatProfile==="text2image";
   const agent=chatProfile==="agent";
+  const research=chatProfile==="research";
   const systemonePanel=document.getElementById("chat-systemone-panel");
   const text2imagePanel=document.getElementById("chat-text2image-panel");
   const agentPanel=document.getElementById("chat-agent-panel");
+  const researchPanel=document.getElementById("chat-research-panel");
   const stream=document.getElementById("chat-stream-toggle");
   const prompt=document.getElementById("chat-prompt");
   if(systemonePanel)systemonePanel.hidden=!systemone;
   if(text2imagePanel)text2imagePanel.hidden=!text2image;
   if(agentPanel)agentPanel.hidden=!agent;
+  if(researchPanel)researchPanel.hidden=!research;
   if(stream){
     stream.checked=false;
     stream.disabled=systemone||text2image;
@@ -1953,6 +1960,8 @@ function updateChatProfileUI(){
       ? "Describe the image to generate..."
       : agent
       ? "Describe the task for a tool-calling agent..."
+      : research
+      ? "Describe the topic or question to research..."
       : "Message a Governor profile...";
   }
   document.getElementById("chat-profile-value").textContent=chatProfile;

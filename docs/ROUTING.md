@@ -10,6 +10,7 @@
 | `text2image` | Text-to-image generation | image output | single | yes |
 | `systemone` | Native typed System One decisions | native decision models | single | no |
 | `agent` | General-purpose tool-calling agents | tools | single | no |
+| `research` | Search-backed research and synthesis | search | single | no |
 
 Clients may also pass `reasoning_effort` (or header `x-governor-effort`); Governor forwards
 it only to models whose `thinking_levels` include that value, otherwise the profile default
