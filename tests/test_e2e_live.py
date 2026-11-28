@@ -14,7 +14,13 @@ async def test_live_governor_models_and_chat_smoke() -> None:
         "GOVERNOR_E2E_BASE_URL",
         "http://127.0.0.1:20140",
     )
-    async with httpx.AsyncClient(base_url=base_url, timeout=180) as client:
+    api_key = os.environ.get("GOVERNOR_API_KEY", "")
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    async with httpx.AsyncClient(
+        base_url=base_url,
+        timeout=180,
+        headers=headers,
+    ) as client:
         models = await client.get("/v1/models")
         assert models.status_code == 200
         ids = {item["id"] for item in models.json()["data"]}
@@ -42,3 +48,37 @@ async def test_live_governor_models_and_chat_smoke() -> None:
         )
         assert response.status_code == 200
         assert response.headers.get("x-governor-model")
+
+        systemone = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "systemone",
+                "messages": [{"role": "user", "content": "The patient is stable and improving."}],
+                "questions": {
+                    "sentiment": {
+                        "type": "choice",
+                        "instructions": "Choose the sentiment.",
+                        "criteria": {
+                            "positive": "positive or improving",
+                            "negative": "negative or worsening",
+                            "neutral": "neutral",
+                        },
+                    }
+                },
+                "stream": False,
+                "max_tokens": 64,
+            },
+        )
+        assert systemone.status_code in {200, 503}
+
+        text2image = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "text2image",
+                "messages": [{"role": "user", "content": "Draw a simple red circle"}],
+                "modalities": ["image", "text"],
+                "stream": False,
+                "max_tokens": 64,
+            },
+        )
+        assert text2image.status_code in {200, 502, 503}

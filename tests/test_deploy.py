@@ -38,3 +38,13 @@ def test_smoke_script_covers_models_and_all_profiles() -> None:
     assert '"coder-high"' in smoke
     assert '"vision"' in smoke
     assert '"max_tokens":1' in smoke
+
+
+def test_live_smoke_workflow_and_make_target_exist() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "live-smoke.yml").read_text(encoding="utf-8")
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+
+    assert "workflow_dispatch" in workflow
+    assert "GOVERNOR_LIVE_TESTS" in workflow
+    assert "tests/test_e2e_live.py" in workflow
+    assert "live-smoke:" in makefile

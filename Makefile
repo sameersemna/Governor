@@ -1,4 +1,4 @@
-.PHONY: install fmt lint type test check coverage run snapshot probe-decision validate-config up down db-init
+.PHONY: install fmt lint type test check coverage run snapshot probe-decision validate-config live-smoke up down db-init
 
 install:
 	uv sync
@@ -36,6 +36,9 @@ probe-decision:
 
 validate-config:
 	uv run python scripts/validate_config.py
+
+live-smoke:
+	GOVERNOR_LIVE_TESTS=1 uv run pytest -q tests/test_e2e_live.py
 
 up:
 	docker compose up -d --build

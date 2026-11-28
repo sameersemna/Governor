@@ -113,7 +113,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   midstream interruption and sweep failure.
 - [x] **P4-T4 Retention and purge** — scheduled, auditable purge of request logs, traces,
   probes, score snapshots, replay runs and shadow/audit data with legal holds.
-- [ ] **P4-T5 Scheduled live smoke** — scheduled post-deploy and periodic live checks for
+- [x] **P4-T5 Scheduled live smoke** — scheduled post-deploy and periodic live checks for
   health, profiles, stream, tools, vision, text2image and systemone with spend guards.
 - [ ] **P4-T6 Capability conformance matrix** — verify search, PDF, reasoning, audio, image
   output, modalities and structured output; store support, timestamp, fixture and failure class.

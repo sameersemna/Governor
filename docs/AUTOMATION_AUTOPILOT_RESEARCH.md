@@ -97,7 +97,7 @@ promotion require explicit human ownership.
 9. **Deployment and live validation**
    - CI runs `make check`.
    - Live E2E tests are opt-in and require `GOVERNOR_LIVE_TESTS=1`.
-   - Live smoke scripts exist but are not wired into a scheduled post-deployment gate.
+   - Scheduled live smoke now runs every six hours and on manual dispatch.
 
 10. **Secrets and configuration publication**
     - Secrets come from `.env`/environment values.
