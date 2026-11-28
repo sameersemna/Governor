@@ -1,0 +1,25 @@
+{
+    "python.formatting.provider": "yapf",
+    "workbench.colorCustomizations": {
+        "activityBar.activeBackground": "#3b1919",
+        "activityBar.activeBorder": "#7c5a5a",
+        "activityBar.background": "#3b1919",
+        "activityBar.foreground": "#e7e7e7",
+        "activityBar.inactiveForeground": "#e7e7e799",
+        "activityBarBadge.background": "#7c5a5a",
+        "activityBarBadge.foreground": "#15202b",
+        "sash.hoverBorder": "#3b1919",
+        "commandCenter.border": "#e7e7e799",
+        "statusBar.background": "#220000",
+        "statusBar.foreground": "#e7e7e7",
+        "statusBarItem.hoverBackground": "#3b1919",
+        "statusBarItem.remoteBackground": "#220000",
+        "statusBarItem.remoteForeground": "#e7e7e7",
+        "titleBar.activeBackground": "#220000",
+        "titleBar.activeForeground": "#e7e7e7",
+        "titleBar.inactiveBackground": "#22000099",
+        "titleBar.inactiveForeground": "#e7e7e799"
+    },
+    "peacock.color": "#220000",
+    "python.terminal.activateEnvInCurrentTerminal": true
+}
