@@ -4,16 +4,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from collections import Counter
+from collections.abc import AsyncIterator
 from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
 import yaml
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
@@ -1696,6 +1698,45 @@ async def rollback_secret_lifecycle(
         "status": record["status"],
         "reference": previous,
     }
+
+
+@router.get("/governor/events/stream")
+async def governor_events_stream(request: Request) -> StreamingResponse:
+    _guard(request)
+    state = request.app.state.gov
+
+    async def snapshots() -> AsyncIterator[str]:
+        while True:
+            if await request.is_disconnected():
+                break
+            payload = {
+                "at": time.time(),
+                "catalog_size": len(state.catalog),
+                "health": {
+                    "catalog": len(state.catalog),
+                    "excluded": len(state.excluded_models),
+                    "quarantined": len(state.quarantined_models),
+                },
+                "route_count": len(state.route_decisions),
+                "replay_count": len(state.replay_runs),
+                "experiment": dict(state.experiment_state),
+                "profile_control": dict(state.profile_control),
+                "disabled_profiles": sorted(set(state.profile_control["disabled_profiles"])),
+            }
+            yield (
+                "event: governor.snapshot\ndata: " + json.dumps(payload, sort_keys=True) + "\n\n"
+            )
+            await asyncio.sleep(state.cfg.realtime.sse_interval_s)
+
+    return StreamingResponse(
+        snapshots(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/governor/evals/replay")
@@ -3598,7 +3639,20 @@ async function refreshExperiments(){
     document.getElementById("experiment-status").innerHTML='<div class="empty-state">Experiment status unavailable</div>';
   }
 }
+function startRealtime(){
+  if(typeof EventSource==="undefined")return;
+  const events=new EventSource("/governor/events/stream");
+  events.addEventListener("governor.snapshot",()=>{
+    refreshExperiments();
+    refreshProfileControls();
+    refreshSecrets();
+    refreshReplay();
+  });
+  events.addEventListener("error",()=>{});
+}
 async function setExperiment(path,body){
+  const policyMutation=path.includes("/rollback")||path.includes("/kill-switch")||path.includes("/canary/approve")||path.includes("/secrets/")||path.includes("/disable");
+  if(policyMutation&&!window.confirm(`Apply policy mutation: ${path}?`))return;
   const response=await fetch(path,{method:"POST",headers:body?{"Content-Type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined});
   if(!response.ok){await refreshExperiments();await refreshProfileControls();await refreshSecrets();return;}
   await refreshExperiments();
@@ -3820,6 +3874,7 @@ window.addEventListener("hashchange",()=>activateTab(location.hash.slice(1)||"ov
 window.addEventListener("resize",()=>refresh());
 activateTab(location.hash.slice(1)||"overview");
 loadChatModels();
+startRealtime();
 refresh();setInterval(refresh,30000);
 </script>
 </body></html>"""

@@ -276,6 +276,10 @@ evals:
   replay_concurrency: 2
   replay_max_models: 8
 
+realtime:
+  sse_interval_s: 2.0
+  sse_keepalive_s: 15.0
+
 storage:
   # DSNs come from env: GOVERNOR_DATABASE_URL, GOVERNOR_REDIS_URL
   request_log_retention_days: 30

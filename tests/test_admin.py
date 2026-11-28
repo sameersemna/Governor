@@ -5,7 +5,9 @@ from __future__ import annotations
 import httpx
 import yaml
 from asgi_lifespan import LifespanManager
+from starlette.requests import Request
 
+from governor.api.admin import governor_events_stream
 from governor.config import GovernorConfig, Secrets
 from governor.main import create_app
 from governor.router.scoring import ScoreBreakdown
@@ -461,6 +463,41 @@ async def test_admin_profile_controls_disable_maintenance_and_rollback(
     assert rollback.status_code == 200
     assert rollback.json()["maintenance"] is False
     assert rollback.json()["disabled_profiles"] == []
+
+
+async def test_admin_sse_stream_emits_governor_snapshot(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with LifespanManager(app):
+
+        async def receive() -> dict[str, object]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        scope = {
+            "type": "http",
+            "app": app,
+            "method": "GET",
+            "path": "/governor/events/stream",
+            "root_path": "",
+            "scheme": "http",
+            "query_string": b"",
+            "headers": [],
+            "client": ("test", 123),
+            "server": ("governor", 20140),
+        }
+        request = Request(scope, receive)
+        response = await governor_events_stream(request)
+        assert response.headers["content-type"].startswith("text/event-stream")
+        first = await anext(response.body_iterator)
+        saw_snapshot = b"data:" in first if isinstance(first, bytes) else "data:" in first
+
+    assert saw_snapshot is True
 
 
 async def test_admin_replay_is_bounded_and_returns_status(

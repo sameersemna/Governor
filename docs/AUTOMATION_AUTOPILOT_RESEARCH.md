@@ -208,6 +208,8 @@ promotion require explicit human ownership.
     - Replace 30-second polling with SSE/WebSocket updates for health, routes, experiments
       and replay status where useful.
     - Keep mutations confirmation-based and policy-gated.
+    - Implemented an SSE snapshot stream and browser confirmation gates for
+      kill-switch, rollback, revoke and destructive profile/experiment mutations.
 
 ## External implementation evidence
 

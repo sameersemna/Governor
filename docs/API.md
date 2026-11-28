@@ -88,6 +88,7 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | POST | `/governor/secrets/{name}/rotate` | Approved env-reference rotation |
 | POST | `/governor/secrets/{name}/revoke` | Approved secret revocation |
 | POST | `/governor/secrets/{name}/rollback` | Restore the previous approved secret reference |
+| GET | `/governor/events/stream` | Server-Sent Events snapshot stream for health, routes, experiments and replay |
 | POST | `/governor/experiments/rollback` | Roll back routing experiments to task scores |
 | GET | `/governor/upstream` | Upstream status, catalog size/time, class counts |
 | GET | `/governor/ui` | Live operations dashboard: overview, model inventory/detail, routes, requests, Prometheus metrics, Chat testing, and settings |

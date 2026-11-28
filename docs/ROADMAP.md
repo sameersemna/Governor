@@ -133,7 +133,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   inside policy bounds with last-known-good rollback.
 - [x] **P4-T14 Secret lifecycle** — approved secret references, credential tests, safe
   rotation/revoke and rollback.
-- [ ] **P4-T15 Realtime UI controls** — SSE/WebSocket health, route, experiment and replay
+- [x] **P4-T15 Realtime UI controls** — SSE/WebSocket health, route, experiment and replay
   updates with confirmation-based policy-gated mutations.
 
 ## Open questions

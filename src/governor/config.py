@@ -186,6 +186,11 @@ class StorageConfig(BaseModel):
     purge_interval_s: int = Field(default=86400, ge=60)
 
 
+class RealtimeConfig(BaseModel):
+    sse_interval_s: float = Field(default=2.0, ge=0.5)
+    sse_keepalive_s: float = Field(default=15.0, ge=1.0)
+
+
 class AlertConfig(BaseModel):
     stale_catalog_s: int = Field(default=3600, ge=60)
     recent_route_window_s: int = Field(default=600, ge=60)
@@ -244,6 +249,7 @@ class GovernorConfig(BaseModel):
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
     cost: CostConfig = Field(default_factory=CostConfig)
     controls: ProfileControlConfig = Field(default_factory=ProfileControlConfig)
+    realtime: RealtimeConfig = Field(default_factory=RealtimeConfig)
 
 
 class Secrets(BaseSettings):
