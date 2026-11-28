@@ -87,6 +87,59 @@ async def test_admin_capability_conformance_matrix(
     assert detail.json()["tools"] in {"supported", "unsupported", "declared", "unknown"}
 
 
+async def test_admin_outcome_ingestion_status_and_generic_adapter(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        app.state.gov.route_decisions["route-outcome"] = {
+            "task_type": "debug",
+            "complexity": "normal",
+            "confidence": 0.8,
+            "source": "heuristic",
+        }
+        invalid = await client.post(
+            "/governor/outcomes/ingest",
+            json={
+                "route_id": "route-outcome",
+                "basis": "http_success",
+                "outcome": 1.0,
+                "label_source": "application",
+                "privacy": "internal",
+            },
+        )
+        valid = await client.post(
+            "/governor/outcomes/ingest",
+            json={
+                "route_id": "route-outcome",
+                "basis": "eval",
+                "outcome": 1.0,
+                "label_source": "pytest-eval",
+                "privacy": "internal",
+            },
+        )
+        status = await client.get("/governor/outcomes/status")
+
+    assert invalid.status_code == 400
+    assert valid.status_code == 200
+    assert status.status_code == 200
+    assert status.json()["count"] >= 1
+    assert status.json()["bases"]["eval"] >= 1
+    assert status.json()["label_sources"]["pytest-eval"] >= 1
+    assert status.json()["privacy"]["internal"] >= 1
+
+
 async def test_admin_catalog_reconciliation_and_approval(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,
@@ -511,9 +564,15 @@ async def test_admin_downstream_outcome_rejects_http_success_and_links_calibrati
         )
         valid = await client.post(
             "/governor/routes/outcome-route/outcome",
-            json={"outcome": 1.0, "basis": "eval"},
+            json={
+                "outcome": 1.0,
+                "basis": "eval",
+                "label_source": "pytest-eval",
+                "privacy": "internal",
+            },
         )
         calibration = await client.get("/governor/calibration")
+        route_detail = await client.get("/governor/routes/outcome-route")
 
     assert response.status_code == 400
     assert valid.status_code == 200
@@ -521,6 +580,9 @@ async def test_admin_downstream_outcome_rejects_http_success_and_links_calibrati
     assert calibration.json()["sample_count"] == 1
     assert calibration.json()["mean_confidence"] == 0.8
     assert calibration.json()["mean_outcome"] == 1.0
+    assert route_detail.status_code == 200
+    assert route_detail.json()["outcome"]["label_source"] == "pytest-eval"
+    assert route_detail.json()["outcome"]["privacy"] == "internal"
 
 
 async def test_admin_decision_graph_uses_real_route_state(

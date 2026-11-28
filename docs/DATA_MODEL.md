@@ -12,7 +12,7 @@ Reference DDL: `migrations/0001_init.sql` (becomes Alembic revision 0001 in P1-T
 | `health_events` | one per state transition | health | admin, forensics |
 | `request_log` | one per upstream leg | telemetry writer (batched) | scoring, client-retry detection |
 | `route_traces` | one per client route | route trace writer (batched) | Routes, Requests, Decisions, forensics |
-| `route_outcomes` | one explicit labeled outcome per route | admin outcome endpoint | calibration, replay, forensics |
+| `route_outcomes` | one explicit labeled outcome per route (`basis`, `label_source`, `privacy`, timestamp) | admin outcome endpoint | calibration, replay, forensics |
 | `eval_runs` / `eval_results` | nightly | eval runner | scoring (quality) |
 | `score_snapshots` | every 15 min per profile × task_type × model | scorer | dashboard, "why X?" |
 

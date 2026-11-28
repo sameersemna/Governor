@@ -21,6 +21,7 @@ from governor.catalog import candidates_for, capability_conformance, prior_for
 from governor.config import GovernorConfig, validate_governor_config
 from governor.db.repositories import CatalogRepository
 from governor.health import HealthState, ModelHealth
+from governor.outcomes import OutcomeEnvelope, validate_outcome_envelope
 from governor.probes import run_liveness_probe
 from governor.retention import retention_cutoffs
 from governor.router.calibration import calibration_summary
@@ -40,6 +41,16 @@ class ConfigPublishRequest(BaseModel):
 class DownstreamOutcomeRequest(BaseModel):
     outcome: float
     basis: str
+    label_source: str = "unknown"
+    privacy: str = "unknown"
+
+
+class GenericOutcomeRequest(BaseModel):
+    route_id: str
+    outcome: float
+    basis: str
+    label_source: str = "unknown"
+    privacy: str = "unknown"
 
 
 class ReplayRequest(BaseModel):
@@ -353,7 +364,9 @@ async def route_detail(request: Request, route_id: str) -> dict[str, Any]:
                     "outcome": outcome,
                 }
     if legs is None:
-        raise HTTPException(status_code=404, detail=f"Unknown route: {route_id}")
+        if route_id not in state.route_decisions:
+            raise HTTPException(status_code=404, detail=f"Unknown route: {route_id}")
+        legs = []
     outcome = state.route_outcomes.get(route_id)
     if outcome is None:
         outcome_repository = getattr(state, "route_outcome_repository", None)
@@ -363,7 +376,70 @@ async def route_detail(request: Request, route_id: str) -> dict[str, Any]:
         "route_id": route_id,
         "decision": state.route_decisions.get(route_id, {}),
         "legs": legs,
-        "outcome": state.route_outcomes.get(route_id),
+        "outcome": outcome,
+    }
+
+
+@router.post("/governor/outcomes/ingest")
+async def ingest_generic_outcome(
+    request: Request,
+    body: GenericOutcomeRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    envelope = OutcomeEnvelope(
+        route_id=body.route_id,
+        basis=body.basis,
+        outcome=body.outcome,
+        label_source=body.label_source,
+        privacy=body.privacy,
+    )
+    issues = validate_outcome_envelope(envelope)
+    if issues:
+        raise HTTPException(status_code=400, detail="; ".join(issues))
+    return await record_downstream_outcome(
+        request,
+        body.route_id,
+        DownstreamOutcomeRequest(
+            outcome=body.outcome,
+            basis=body.basis,
+            label_source=body.label_source,
+            privacy=body.privacy,
+        ),
+    )
+
+
+@router.get("/governor/outcomes/status")
+async def outcome_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    records: list[dict[str, Any]] = []
+    for route_id, record in state.route_outcomes.items():
+        record_copy = dict(record)
+        record_copy.setdefault("route_id", route_id)
+        records.append(record_copy)
+    repository = getattr(state, "route_outcome_repository", None)
+    if repository is not None:
+        try:
+            durable = await repository.list_recent(limit=10000)
+            records.extend(durable)
+        except Exception:
+            pass
+
+    unique: dict[str, dict[str, Any]] = {}
+    for record in records:
+        route_id = str(record.get("route_id", ""))
+        if route_id:
+            unique[route_id] = dict(record)
+    bases = Counter(str(record.get("basis", "unknown")) for record in unique.values())
+    label_sources = Counter(
+        str(record.get("label_source", "unknown")) for record in unique.values()
+    )
+    privacy = Counter(str(record.get("privacy", "unknown")) for record in unique.values())
+    return {
+        "count": len(unique),
+        "bases": dict(sorted(bases.items())),
+        "label_sources": dict(sorted(label_sources.items())),
+        "privacy": dict(sorted(privacy.items())),
     }
 
 
@@ -374,13 +450,16 @@ async def record_downstream_outcome(
     body: DownstreamOutcomeRequest,
 ) -> dict[str, Any]:
     _guard(request)
-    if body.basis not in {"eval", "verified_human"}:
-        raise HTTPException(
-            status_code=400,
-            detail="basis must be eval or verified_human; HTTP success is not an answer label",
-        )
-    if body.outcome < 0.0 or body.outcome > 1.0:
-        raise HTTPException(status_code=400, detail="outcome must be in [0, 1]")
+    envelope = OutcomeEnvelope(
+        route_id=route_id,
+        basis=body.basis,
+        outcome=body.outcome,
+        label_source=body.label_source,
+        privacy=body.privacy,
+    )
+    issues = validate_outcome_envelope(envelope)
+    if issues:
+        raise HTTPException(status_code=400, detail="; ".join(issues))
 
     state = request.app.state.gov
     decision = state.route_decisions.get(route_id)
@@ -417,6 +496,8 @@ async def record_downstream_outcome(
     state.route_outcomes[route_id] = {
         "outcome": float(body.outcome),
         "basis": body.basis,
+        "label_source": body.label_source,
+        "privacy": body.privacy,
         "model_id": model_id,
         "profile": profile,
         "task_type": task_type,
@@ -457,6 +538,8 @@ async def record_downstream_outcome(
             confidence=float(confidence),
             outcome=float(body.outcome),
             basis=body.basis,
+            label_source=body.label_source,
+            privacy=body.privacy,
             model_id=str(model_id) if isinstance(model_id, str) else None,
             profile=str(profile) if isinstance(profile, str) else None,
             task_type=str(task_type) if isinstance(task_type, str) else None,
@@ -465,6 +548,8 @@ async def record_downstream_outcome(
         "route_id": route_id,
         "outcome": float(body.outcome),
         "basis": body.basis,
+        "label_source": body.label_source,
+        "privacy": body.privacy,
         "confidence": float(confidence),
     }
 

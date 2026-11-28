@@ -148,6 +148,8 @@ promotion require explicit human ownership.
    - Add SDK/application adapters that link route IDs to explicit outcomes.
    - Record basis, label source, timestamp and privacy classification.
    - Automatically quarantine a model on verified quality/availability guardrail breach.
+   - Implemented with `/governor/routes/{route_id}/outcome`,
+     `/governor/outcomes/ingest`, and `/governor/outcomes/status`; HTTP success is excluded.
 
 8. **Replay suite expansion**
    - Add a replay suite for every public profile and route type.

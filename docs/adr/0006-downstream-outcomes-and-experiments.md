@@ -12,8 +12,10 @@ shadow/canary controls.
 
 - Human/eval route outcomes are submitted only through labeled outcome APIs. HTTP success,
   upstream status, and latency are not silently promoted to answer-quality labels.
-- Route outcomes carry confidence, score, basis, model, profile, and task context. They are
-  durable and can feed Bayesian quality and calibration evidence.
+- Route outcomes carry confidence, score, basis, label source, privacy class, model, profile,
+  and task context. They are durable and can feed Bayesian quality and calibration evidence.
+- Route outcomes may be submitted through the route-specific endpoint or the generic
+  `/governor/outcomes/ingest` adapter. Both validate the same labeled-outcome envelope.
 - Representative replay is bounded and manual. It runs held-out tasks against an explicit
   model set, persists eval results, and exposes queued/running/completed/timeout/canceled state.
 - Shadow mode observes static versus measured choices without changing the live primary.

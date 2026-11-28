@@ -128,6 +128,8 @@ class RouteOutcome(Base):
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
     outcome: Mapped[float] = mapped_column(Float, nullable=False)
     basis: Mapped[str] = mapped_column(Text, nullable=False)
+    label_source: Mapped[str] = mapped_column(Text, nullable=False, default="unknown")
+    privacy: Mapped[str] = mapped_column(Text, nullable=False, default="unknown")
     model_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     profile: Mapped[str | None] = mapped_column(Text, nullable=True)
     task_type: Mapped[str | None] = mapped_column(Text, nullable=True)

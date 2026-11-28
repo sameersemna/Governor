@@ -377,6 +377,8 @@ def create_app(
                     state.route_outcomes[route_id] = {
                         "outcome": outcome,
                         "basis": row["basis"],
+                        "label_source": row.get("label_source", "unknown"),
+                        "privacy": row.get("privacy", "unknown"),
                         "model_id": row.get("model_id"),
                         "profile": row.get("profile"),
                         "task_type": row.get("task_type"),

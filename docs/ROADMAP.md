@@ -117,7 +117,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   health, profiles, stream, tools, vision, text2image and systemone with spend guards.
 - [x] **P4-T6 Capability conformance matrix** — verify search, PDF, reasoning, audio, image
   output, modalities and structured output; store support, timestamp, fixture and failure class.
-- [ ] **P4-T7 Downstream outcome ingestion** — link route IDs to explicit outcomes with basis,
+- [x] **P4-T7 Downstream outcome ingestion** — link route IDs to explicit outcomes with basis,
   label source, timestamp and privacy metadata; feed only verified labels into calibration.
 - [ ] **P4-T8 Replay suite expansion** — complete replay suites for every profile and route,
   with versioned datasets, prompts, graders, model identities and policy.
