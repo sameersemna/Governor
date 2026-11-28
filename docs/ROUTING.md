@@ -106,6 +106,11 @@ Shadow mode is observation-only. Canary mode uses a deterministic session bucket
 enabled only after the configured minimum number of labeled outcomes; labeled HTTP success
 is excluded. Failure-rate rollback uses `canary_rollback_failure_rate` and
 `canary_rollback_window_s` over explicit eval or verified-human outcomes.
+Shadow sampling is bounded by `shadow_ttl_s`, `shadow_budget_per_hour`,
+`shadow_budget_window_s`, `shadow_sample_rate`, and `shadow_allowed_profiles`.
+It strips tools, tool choice and multimodal payload fields before a free-chat candidate call;
+the live response and ranked fallbacks remain authoritative and no shadow result is replayed
+to the client. Candidate evidence is persisted without raw prompts or answers.
 Representative replay is manual and off-request-path. It uses a bounded model/task set,
 returns queued/running/completed/timeout/failed status, and persists grader results to
 `eval_runs/eval_results` for downstream calibration. `evals/suite.yaml` version-controls

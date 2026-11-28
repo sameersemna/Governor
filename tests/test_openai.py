@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 from asgi_lifespan import LifespanManager
 
@@ -217,6 +219,50 @@ async def test_chat_completion_shadow_route_keeps_static_routing(
         assert route.status_code == 200
         assert route.json()["decision"]["score_source"] == "shadow"
         assert route.json()["decision"]["mode"] == "shadow"
+
+
+async def test_chat_completion_shadow_candidate_persists_hashed_evidence(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    shadow = cfg.model_copy(deep=True)
+    shadow.decision.route_integration = "shadow"
+    shadow.decision.shadow_sample_rate = 1.0
+    shadow.decision.shadow_budget_per_hour = 10
+    shadow.decision.shadow_allowed_profiles = ["coder"]
+    fake_upstream.script("ps/laguna-s-2.1", Behaviour.ok("live answer"))
+    app = create_app(
+        shadow,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "coder",
+                "messages": [{"role": "user", "content": "Debug failing pytest"}],
+                "stream": False,
+            },
+        )
+        shadow_tasks = list(app.state.gov.shadow_tasks.values())
+        if shadow_tasks:
+            await asyncio.gather(*shadow_tasks)
+        evidence = await client.get("/governor/experiments/shadow/evidence")
+
+    assert response.status_code == 200
+    assert evidence.status_code == 200
+    assert evidence.json()["count"] >= 1
+    record = evidence.json()["evidence"][0]
+    assert record["live_model_id"] != record["candidate_model_id"]
+    assert record["status"] in {"ok", "empty", "failed", "skipped"}
+    assert len(record["result_sha256"]) == 64
 
 
 async def test_coder_high_cascade_pattern_is_dispatched(

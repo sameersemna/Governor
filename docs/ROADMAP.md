@@ -121,7 +121,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   label source, timestamp and privacy metadata; feed only verified labels into calibration.
 - [x] **P4-T8 Replay suite expansion** — complete replay suites for every profile and route,
   with versioned datasets, prompts, graders, model identities and policy.
-- [ ] **P4-T9 Shadow traffic** — add side-effect-free shadow sampling, budgets, TTL, allowed
+- [x] **P4-T9 Shadow traffic** — add side-effect-free shadow sampling, budgets, TTL, allowed
   profiles and persisted candidate evidence.
 - [ ] **P4-T10 Canary controller** — progressive shadow/canary/rollback with minimum exposure,
   statistical/operational guardrails and human-gated promotion for new providers/evaluators.

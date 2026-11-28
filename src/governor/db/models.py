@@ -136,6 +136,20 @@ class RouteOutcome(Base):
     at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
 
 
+class ShadowEvidence(Base):
+    __tablename__ = "shadow_evidence"
+
+    route_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    live_model_id: Mapped[str] = mapped_column(Text, nullable=False)
+    candidate_model_id: Mapped[str] = mapped_column(Text, nullable=False)
+    profile: Mapped[str] = mapped_column(Text, nullable=False)
+    task_type: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    result_sha256: Mapped[str] = mapped_column(Text, nullable=False)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
 class EvalRun(Base):
     __tablename__ = "eval_runs"
 

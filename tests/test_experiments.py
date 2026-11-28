@@ -6,6 +6,7 @@ from governor.router.experiments import (
     OutcomeSample,
     canary_is_enabled,
     rollback_recommended,
+    shadow_should_sample,
 )
 
 
@@ -68,3 +69,39 @@ def test_rollback_requires_windowed_labeled_failure_threshold() -> None:
         )
         is True
     )
+
+
+def test_shadow_gate_rejects_tools_disallowed_profiles_expiry_and_budget() -> None:
+    base = {
+        "profile": "coder",
+        "allowed_profiles": ("coder", "vision"),
+        "has_tools": False,
+        "sample_rate": 1.0,
+        "budget_used": 0,
+        "budget_per_hour": 10,
+        "session_key": "stable-session",
+        "now": 1000.0,
+        "expires_at": 2000.0,
+    }
+
+    assert shadow_should_sample(**base) is True
+    assert shadow_should_sample(**{**base, "has_tools": True}) is False
+    assert shadow_should_sample(**{**base, "profile": "agent"}) is False
+    assert shadow_should_sample(**{**base, "now": 2000.0}) is False
+    assert shadow_should_sample(**{**base, "budget_used": 10}) is False
+
+
+def test_shadow_gate_is_deterministic_and_respects_sample_rate() -> None:
+    kwargs = {
+        "profile": "vision",
+        "allowed_profiles": ["vision"],
+        "has_tools": False,
+        "sample_rate": 0.0,
+        "budget_used": 0,
+        "budget_per_hour": 10,
+        "session_key": "stable-session",
+        "now": 1000.0,
+        "expires_at": 2000.0,
+    }
+    assert shadow_should_sample(**kwargs) is False
+    assert shadow_should_sample(**{**kwargs, "sample_rate": 1.0}) is True

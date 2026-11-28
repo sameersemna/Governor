@@ -25,6 +25,9 @@ from governor.db.models import (
 from governor.db.models import (
     RouteTrace as RouteTraceRow,
 )
+from governor.db.models import (
+    ShadowEvidence as ShadowEvidenceRow,
+)
 from governor.router.scoring import (
     EvalOutcome,
     ProbeOutcome,
@@ -355,6 +358,68 @@ class EvalRepository:
                         score=float(row.score),
                         at=row.at.timestamp(),
                     )
+                    for row in rows
+                ]
+        except Exception:
+            return []
+
+
+class ShadowEvidenceRepository:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def insert(
+        self,
+        *,
+        route_id: str,
+        live_model_id: str,
+        candidate_model_id: str,
+        profile: str,
+        task_type: str,
+        status: str,
+        latency_ms: int,
+        result_sha256: str,
+        at: float,
+    ) -> None:
+        try:
+            async with self._session_factory() as session:
+                await session.merge(
+                    ShadowEvidenceRow(
+                        route_id=UUID(route_id),
+                        live_model_id=live_model_id,
+                        candidate_model_id=candidate_model_id,
+                        profile=profile,
+                        task_type=task_type,
+                        status=status,
+                        latency_ms=max(0, latency_ms),
+                        result_sha256=result_sha256,
+                        at=datetime.fromtimestamp(at, UTC),
+                    )
+                )
+                await session.commit()
+        except Exception:
+            return
+
+    async def list_recent(self, limit: int = 10000) -> list[dict[str, object]]:
+        try:
+            async with self._session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(ShadowEvidenceRow).order_by(desc(ShadowEvidenceRow.at)).limit(limit)
+                    )
+                ).scalars()
+                return [
+                    {
+                        "route_id": str(row.route_id),
+                        "live_model_id": row.live_model_id,
+                        "candidate_model_id": row.candidate_model_id,
+                        "profile": row.profile,
+                        "task_type": row.task_type,
+                        "status": row.status,
+                        "latency_ms": int(row.latency_ms),
+                        "result_sha256": row.result_sha256,
+                        "at": row.at.timestamp(),
+                    }
                     for row in rows
                 ]
         except Exception:

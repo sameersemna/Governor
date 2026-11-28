@@ -162,6 +162,8 @@ promotion require explicit human ownership.
    - Add side-effect-free shadow sampling with TTL, budget and allowed profiles.
    - Execute candidates off-request and persist candidate result, latency, cost and failure.
    - Never replay tool calls or external actions in shadow mode.
+   - Implemented with deterministic text-only sampling, hourly budget/TTL controls,
+     free-chat candidate restrictions and durable `/shadow/evidence` records.
 
 10. **Canary controller**
     - Keep static/statistical guardrails, minimum exposure and rollback windows.

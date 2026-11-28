@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 
@@ -10,6 +11,47 @@ from dataclasses import dataclass
 class OutcomeSample:
     outcome: float
     at: float
+
+
+@dataclass(frozen=True)
+class ShadowEvidence:
+    route_id: str
+    live_model_id: str
+    candidate_model_id: str
+    profile: str
+    task_type: str
+    status: str
+    latency_ms: int
+    result_sha256: str
+    at: float
+
+
+def shadow_should_sample(
+    *,
+    profile: str,
+    allowed_profiles: Sequence[str],
+    has_tools: bool,
+    sample_rate: float,
+    budget_used: int,
+    budget_per_hour: int,
+    session_key: str,
+    now: float,
+    expires_at: float,
+) -> bool:
+    if now >= expires_at:
+        return False
+    if profile not in allowed_profiles:
+        return False
+    if has_tools:
+        return False
+    if budget_used >= max(0, budget_per_hour):
+        return False
+    bounded_rate = max(0.0, min(1.0, sample_rate))
+    if bounded_rate <= 0.0:
+        return False
+    digest = hashlib.sha256(f"{session_key}:shadow".encode()).digest()
+    bucket = int.from_bytes(digest[:8], "big") / float(1 << 64)
+    return bucket < bounded_rate
 
 
 def canary_is_enabled(

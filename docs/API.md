@@ -67,6 +67,7 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | GET | `/governor/experiments` | Shadow/canary/rollback runtime state |
 | POST | `/governor/experiments/canary` | Configure bounded canary holdout |
 | POST | `/governor/experiments/shadow` | Enable observation-only shadow mode |
+| GET | `/governor/experiments/shadow/evidence` | Recent persisted off-path candidate evidence |
 | POST | `/governor/experiments/rollback` | Roll back routing experiments to task scores |
 | GET | `/governor/upstream` | Upstream status, catalog size/time, class counts |
 | GET | `/governor/ui` | Live operations dashboard: overview, model inventory/detail, routes, requests, Prometheus metrics, Chat testing, and settings |

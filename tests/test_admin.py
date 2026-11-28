@@ -241,12 +241,28 @@ async def test_admin_experiment_controls_report_safe_canary_defaults(
             "/governor/experiments/canary",
             json={"percent": 1.5, "minimum_samples": 100},
         )
+        shadow = await client.post(
+            "/governor/experiments/shadow",
+            json={
+                "ttl_s": 3600,
+                "budget_per_hour": 10,
+                "sample_rate": 0.25,
+                "allowed_profiles": ["coder", "vision"],
+            },
+        )
+        evidence = await client.get("/governor/experiments/shadow/evidence")
 
     assert status.status_code == 200
     assert status.json()["mode"] == "task_scores"
     assert status.json()["canary_percent"] == 0.0
     assert status.json()["rollback_active"] is False
     assert invalid.status_code == 422
+    assert shadow.status_code == 200
+    assert shadow.json()["mode"] == "shadow"
+    assert shadow.json()["shadow_budget_per_hour"] == 10
+    assert shadow.json()["shadow_allowed_profiles"] == ["coder", "vision"]
+    assert evidence.status_code == 200
+    assert evidence.json()["count"] == 0
 
 
 async def test_admin_replay_is_bounded_and_returns_status(

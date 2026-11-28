@@ -103,6 +103,23 @@ class DecisionConfig(BaseModel):
     canary_minimum_samples: int = Field(default=100, ge=1)
     canary_rollback_failure_rate: float = Field(default=0.20, ge=0.0, le=1.0)
     canary_rollback_window_s: int = Field(default=3600, ge=60)
+    shadow_sample_rate: float = Field(default=0.01, ge=0.0, le=1.0)
+    shadow_budget_per_hour: int = Field(default=100, ge=0)
+    shadow_budget_window_s: int = Field(default=3600, ge=60)
+    shadow_ttl_s: int = Field(default=3600, ge=60)
+    shadow_timeout_s: float = Field(default=15.0, gt=0)
+    shadow_max_tokens: int = Field(default=128, ge=1, le=1024)
+    shadow_allowed_profiles: list[str] = Field(
+        default_factory=lambda: [
+            "coder",
+            "coder-high",
+            "vision",
+            "research",
+            "long-context",
+            "reasoning",
+            "document",
+        ]
+    )
     heuristic_confidence: HeuristicConfidenceConfig = Field(
         default_factory=HeuristicConfidenceConfig
     )
@@ -159,6 +176,7 @@ class StorageConfig(BaseModel):
     health_event_retention_days: int = Field(default=30, ge=1)
     score_snapshot_retention_days: int = Field(default=365, ge=1)
     route_outcome_retention_days: int = Field(default=365, ge=1)
+    shadow_evidence_retention_days: int = Field(default=30, ge=1)
     eval_retention_days: int = Field(default=365, ge=1)
     purge_interval_s: int = Field(default=86400, ge=60)
 
@@ -301,6 +319,16 @@ def validate_governor_config(raw: dict[str, Any]) -> tuple[str, ...]:
         issues.append("health.circuit.open_for_s: must be at least 1")
     if cfg.routing.ttft_deadline_s <= 0:
         issues.append("routing.ttft_deadline_s: must be positive")
+    unknown_shadow_profiles = sorted(
+        profile_name
+        for profile_name in cfg.decision.shadow_allowed_profiles
+        if profile_name not in cfg.profiles
+    )
+    if unknown_shadow_profiles:
+        issues.append(
+            "decision.shadow_allowed_profiles: unknown profiles: "
+            + ", ".join(unknown_shadow_profiles)
+        )
 
     for profile_name, priors in cfg.priors.items():
         for pattern, prior in priors.items():

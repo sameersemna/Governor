@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import random
 import time
@@ -17,7 +19,7 @@ from governor.catalog import UpstreamModel
 from governor.errors import FailureClass
 from governor.health import apply_time_transition, is_routable, on_failure, on_success
 from governor.router.decision import heuristic_decide
-from governor.router.experiments import canary_is_enabled
+from governor.router.experiments import canary_is_enabled, shadow_should_sample
 from governor.router.features import extract
 from governor.router.patterns import cascade, critique, single
 from governor.router.select import select_route
@@ -33,6 +35,103 @@ from governor.telemetry import (
 from governor.upstream import UpstreamClient
 
 router = APIRouter()
+
+
+def _shadow_text_body(
+    body: dict[str, Any], model_id: str, max_tokens: int
+) -> dict[str, Any] | None:
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return None
+    for message in reversed(messages):
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            text = content.strip()
+        elif isinstance(content, list):
+            text = "\n".join(
+                str(item.get("text", ""))
+                for item in content
+                if isinstance(item, dict) and isinstance(item.get("text"), str)
+            ).strip()
+        else:
+            text = ""
+        if text:
+            return {
+                "model": model_id,
+                "messages": [{"role": "user", "content": text}],
+                "stream": False,
+                "max_tokens": max_tokens,
+            }
+    return None
+
+
+async def _run_shadow_candidate(
+    state: Any,
+    *,
+    route_id: str,
+    live_model_id: str,
+    candidate_model_id: str,
+    profile: str,
+    task_type: str,
+    body: dict[str, Any],
+) -> None:
+    shadow_body = _shadow_text_body(
+        body,
+        candidate_model_id,
+        int(state.cfg.decision.shadow_max_tokens),
+    )
+    started = time.time()
+    status = "skipped"
+    result_sha256 = hashlib.sha256(b"no-result").hexdigest()
+    if shadow_body is None:
+        latency_ms = int((time.time() - started) * 1000)
+    else:
+        try:
+            response = await state.upstream.chat_completion(
+                shadow_body,
+                request_timeout=float(state.cfg.decision.shadow_timeout_s),
+            )
+            payload = response.json()
+            choices = payload.get("choices") if isinstance(payload, dict) else None
+            content = ""
+            if isinstance(choices, list) and choices:
+                message = choices[0].get("message") if isinstance(choices[0], dict) else None
+                if isinstance(message, dict) and isinstance(message.get("content"), str):
+                    content = str(message["content"])
+            status = "ok" if response.status_code == 200 and content else "empty"
+            result_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        except (httpx.HTTPError, TimeoutError, ValueError):
+            status = "failed"
+        latency_ms = int((time.time() - started) * 1000)
+
+    recorded_at = time.time()
+    evidence = {
+        "route_id": route_id,
+        "live_model_id": live_model_id,
+        "candidate_model_id": candidate_model_id,
+        "profile": profile,
+        "task_type": task_type,
+        "status": status,
+        "latency_ms": max(0, latency_ms),
+        "result_sha256": result_sha256,
+        "at": recorded_at,
+    }
+    state.shadow_evidence[route_id] = evidence
+    repository = getattr(state, "shadow_evidence_repository", None)
+    if repository is not None:
+        await repository.insert(
+            route_id=route_id,
+            live_model_id=live_model_id,
+            candidate_model_id=candidate_model_id,
+            profile=profile,
+            task_type=task_type,
+            status=status,
+            latency_ms=max(0, latency_ms),
+            result_sha256=result_sha256,
+            at=recorded_at,
+        )
 
 
 def _authorized(request: Request, secrets: Any) -> bool:
@@ -703,6 +802,94 @@ async def chat_completions(
     fallbacks = [] if x_governor_model else route.fallbacks
     upstream_body = dict(body)
     upstream_body["model"] = primary
+    if (
+        experiment_mode == "shadow"
+        and primary
+        and not bool(upstream_body.get("tools"))
+        and not bool(upstream_body.get("tool_choice"))
+    ):
+        allowed_profiles = runtime_experiment.get(
+            "shadow_allowed_profiles",
+            cfg.decision.shadow_allowed_profiles,
+        )
+        allowed_profile_names = list(allowed_profiles) if isinstance(allowed_profiles, list) else []
+        expires_at = float(
+            runtime_experiment.get(
+                "shadow_expires_at",
+                now + cfg.decision.shadow_ttl_s,
+            )
+        )
+        sample_times_raw = runtime_experiment.get("shadow_sample_times", [])
+        budget_window_s = int(
+            runtime_experiment.get(
+                "shadow_budget_window_s",
+                cfg.decision.shadow_budget_window_s,
+            )
+        )
+        sample_times = [
+            float(sample_at)
+            for sample_at in sample_times_raw
+            if isinstance(sample_at, (int, float)) and float(sample_at) >= now - budget_window_s
+        ]
+        runtime_experiment["shadow_sample_times"] = sample_times
+        budget_per_hour = int(
+            runtime_experiment.get(
+                "shadow_budget_per_hour",
+                cfg.decision.shadow_budget_per_hour,
+            )
+        )
+        candidate_model_id = ""
+        for fallback_model_id in fallbacks:
+            candidate = next(
+                (model for model in catalog if model.id == fallback_model_id),
+                None,
+            )
+            if (
+                candidate is not None
+                and candidate.id != primary
+                and candidate.cls == "chat"
+                and candidate.tier == "free"
+            ):
+                candidate_model_id = candidate.id
+                break
+        if candidate_model_id and shadow_should_sample(
+            profile=profile,
+            allowed_profiles=allowed_profile_names,
+            has_tools=bool(upstream_body.get("tools") or upstream_body.get("tool_choice")),
+            sample_rate=float(
+                runtime_experiment.get(
+                    "shadow_sample_rate",
+                    cfg.decision.shadow_sample_rate,
+                )
+            ),
+            budget_used=len(sample_times),
+            budget_per_hour=budget_per_hour,
+            session_key=features.session_key,
+            now=now,
+            expires_at=expires_at,
+        ):
+            sample_times.append(now)
+            runtime_experiment["shadow_sample_times"] = sample_times
+            runtime_experiment["shadow_budget_used"] = len(sample_times)
+            shadow_task = asyncio.create_task(
+                _run_shadow_candidate(
+                    state,
+                    route_id=route_id,
+                    live_model_id=primary,
+                    candidate_model_id=candidate_model_id,
+                    profile=profile,
+                    task_type=decision.task_type,
+                    body=upstream_body,
+                )
+            )
+            state.shadow_tasks[route_id] = shadow_task
+
+            def shadow_done(completed: asyncio.Task[None]) -> None:
+                state.shadow_tasks.pop(route_id, None)
+                with suppress(Exception):
+                    completed.result()
+
+            shadow_task.add_done_callback(shadow_done)
     if profile == "text2image":
         upstream_body["stream"] = False
         upstream_body["modalities"] = ["image", "text"]

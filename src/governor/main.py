@@ -29,6 +29,7 @@ from governor.db.repositories import (
     RouteOutcomeRepository,
     RouteTraceRepository,
     ScoreSnapshotRepository,
+    ShadowEvidenceRepository,
 )
 from governor.health import HealthStore, RedisHealthAdapter
 from governor.probes import GovernorScheduler
@@ -94,6 +95,9 @@ class AppState:
         self.route_outcome_samples: list[tuple[float, float]] = []
         self.replay_runs: dict[str, dict[str, Any]] = {}
         self.replay_tasks: dict[str, asyncio.Task[None]] = {}
+        self.shadow_evidence: dict[str, dict[str, Any]] = {}
+        self.shadow_tasks: dict[str, asyncio.Task[None]] = {}
+        shadow_started_at = time.time()
         self.experiment_state: dict[str, Any] = {
             "mode": cfg.decision.route_integration,
             "canary_percent": cfg.decision.canary_percent,
@@ -102,6 +106,15 @@ class AppState:
             "rollback_active": False,
             "rollback_failure_rate": cfg.decision.canary_rollback_failure_rate,
             "rollback_window_s": cfg.decision.canary_rollback_window_s,
+            "shadow_sample_rate": cfg.decision.shadow_sample_rate,
+            "shadow_budget_per_hour": cfg.decision.shadow_budget_per_hour,
+            "shadow_budget_window_s": cfg.decision.shadow_budget_window_s,
+            "shadow_ttl_s": cfg.decision.shadow_ttl_s,
+            "shadow_allowed_profiles": list(cfg.decision.shadow_allowed_profiles),
+            "shadow_started_at": shadow_started_at,
+            "shadow_expires_at": shadow_started_at + cfg.decision.shadow_ttl_s,
+            "shadow_budget_used": 0,
+            "shadow_sample_times": [],
         }
         self.database_engine = (
             create_database_engine(secrets.database_url) if secrets.database_url else None
@@ -155,6 +168,11 @@ class AppState:
         )
         self.eval_repository = (
             EvalRepository(self.database_engine) if self.database_engine is not None else None
+        )
+        self.shadow_evidence_repository = (
+            ShadowEvidenceRepository(self.database_engine)
+            if self.database_engine is not None
+            else None
         )
 
         request_log_repository = (
@@ -387,6 +405,17 @@ def create_app(
             except Exception as exc:
                 structlog.get_logger("governor.db").warning(
                     "outcome_startup_load.degraded",
+                    error_type=type(exc).__name__,
+                )
+        shadow_repository = getattr(state, "shadow_evidence_repository", None)
+        if shadow_repository is not None:
+            try:
+                for row in await shadow_repository.list_recent(limit=10000):
+                    route_id = str(row["route_id"])
+                    state.shadow_evidence[route_id] = dict(row)
+            except Exception as exc:
+                structlog.get_logger("governor.db").warning(
+                    "shadow_evidence_startup_load.degraded",
                     error_type=type(exc).__name__,
                 )
         await state.telemetry.start()

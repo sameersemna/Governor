@@ -19,6 +19,7 @@ from governor.db.models import (
     RouteOutcome,
     RouteTrace,
     ScoreSnapshot,
+    ShadowEvidence,
 )
 
 
@@ -30,6 +31,7 @@ class RetentionCutoffs:
     health_event_at: datetime
     score_snapshot_at: datetime
     route_outcome_at: datetime
+    shadow_evidence_at: datetime
     eval_at: datetime
 
 
@@ -41,6 +43,7 @@ class RetentionPurgeSummary:
     health_events: int = 0
     score_snapshots: int = 0
     route_outcomes: int = 0
+    shadow_evidence: int = 0
     eval_results: int = 0
     eval_runs: int = 0
 
@@ -55,6 +58,7 @@ def retention_cutoffs(storage: StorageConfig, now: datetime) -> RetentionCutoffs
         health_event_at=now - timedelta(days=storage.health_event_retention_days),
         score_snapshot_at=now - timedelta(days=storage.score_snapshot_retention_days),
         route_outcome_at=now - timedelta(days=storage.route_outcome_retention_days),
+        shadow_evidence_at=now - timedelta(days=storage.shadow_evidence_retention_days),
         eval_at=now - timedelta(days=storage.eval_retention_days),
     )
 
@@ -101,6 +105,12 @@ class RetentionRepository:
                 RouteOutcome,
                 RouteOutcome.at,
                 cutoffs.route_outcome_at,
+            )
+            counts["shadow_evidence"] = await self._delete(
+                session,
+                ShadowEvidence,
+                ShadowEvidence.at,
+                cutoffs.shadow_evidence_at,
             )
             counts["eval_results"] = await self._delete(
                 session,

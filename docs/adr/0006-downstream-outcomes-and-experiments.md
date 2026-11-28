@@ -21,6 +21,9 @@ shadow/canary controls.
 - Replay identities are versioned by suite manifest dataset/policy, task prompts/graders,
   and selected model identities. Promotion remains blocked on held-out regression.
 - Shadow mode observes static versus measured choices without changing the live primary.
+- Shadow mode is text-only and tool-free: it strips tools/tool choice and external-action
+  payloads, applies an allowed-profile list, TTL and hourly budget, and persists only
+  candidate identity, status, latency and a result hash.
 - Canary mode changes routing only for a deterministic sample after the minimum labeled
   sample threshold. An exact canary model or the measured-score sample may be used.
 - Canary rollback uses only labeled windowed outcomes and configured failure thresholds.

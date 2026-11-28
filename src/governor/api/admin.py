@@ -65,6 +65,23 @@ class CanaryRequest(BaseModel):
     model_id: str = ""
 
 
+class ShadowRequest(BaseModel):
+    ttl_s: int = Field(default=3600, ge=60)
+    budget_per_hour: int = Field(default=100, ge=0)
+    sample_rate: float = Field(default=0.01, ge=0.0, le=1.0)
+    allowed_profiles: list[str] = Field(
+        default_factory=lambda: [
+            "coder",
+            "coder-high",
+            "vision",
+            "research",
+            "long-context",
+            "reasoning",
+            "document",
+        ]
+    )
+
+
 def _authorized(request: Request) -> bool:
     secrets = getattr(getattr(request.app.state, "gov", None), "secrets", None)
     if secrets is None:
@@ -821,12 +838,63 @@ async def configure_canary(request: Request, body: CanaryRequest) -> dict[str, A
 
 
 @router.post("/governor/experiments/shadow")
-async def configure_shadow(request: Request) -> dict[str, Any]:
+async def configure_shadow(
+    request: Request,
+    body: ShadowRequest | None = None,
+) -> dict[str, Any]:
     _guard(request)
     state = request.app.state.gov
+    now = time.time()
+    if body is None:
+        ttl_s = state.cfg.decision.shadow_ttl_s
+        budget_per_hour = state.cfg.decision.shadow_budget_per_hour
+        sample_rate = state.cfg.decision.shadow_sample_rate
+        allowed_profiles = list(state.cfg.decision.shadow_allowed_profiles)
+    else:
+        unknown = sorted(
+            profile for profile in body.allowed_profiles if profile not in state.cfg.profiles
+        )
+        if unknown:
+            raise HTTPException(
+                status_code=400,
+                detail="Unknown shadow profiles: " + ", ".join(unknown),
+            )
+        ttl_s = body.ttl_s
+        budget_per_hour = body.budget_per_hour
+        sample_rate = body.sample_rate
+        allowed_profiles = list(body.allowed_profiles)
     state.experiment_state["mode"] = "shadow"
     state.experiment_state["rollback_active"] = False
+    state.experiment_state["shadow_sample_rate"] = sample_rate
+    state.experiment_state["shadow_budget_per_hour"] = budget_per_hour
+    state.experiment_state["shadow_ttl_s"] = ttl_s
+    state.experiment_state["shadow_allowed_profiles"] = allowed_profiles
+    state.experiment_state["shadow_started_at"] = now
+    state.experiment_state["shadow_expires_at"] = now + ttl_s
+    state.experiment_state["shadow_budget_used"] = 0
+    state.experiment_state["shadow_sample_times"] = []
     return dict(state.experiment_state)
+
+
+@router.get("/governor/experiments/shadow/evidence")
+async def shadow_evidence_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    evidence = {route_id: dict(row) for route_id, row in state.shadow_evidence.items()}
+    repository = getattr(state, "shadow_evidence_repository", None)
+    if repository is not None:
+        try:
+            for row in await repository.list_recent(limit=10000):
+                route_id = str(row["route_id"])
+                evidence.setdefault(route_id, dict(row))
+        except Exception:
+            pass
+    recent = sorted(
+        evidence.values(),
+        key=lambda row: float(row.get("at", 0.0)),
+        reverse=True,
+    )[:50]
+    return {"count": len(evidence), "evidence": recent}
 
 
 @router.post("/governor/experiments/rollback")
@@ -1130,6 +1198,7 @@ async def storage_status(request: Request) -> dict[str, Any]:
             "health_event_retention_days": state.cfg.storage.health_event_retention_days,
             "score_snapshot_retention_days": state.cfg.storage.score_snapshot_retention_days,
             "route_outcome_retention_days": state.cfg.storage.route_outcome_retention_days,
+            "shadow_evidence_retention_days": state.cfg.storage.shadow_evidence_retention_days,
             "eval_retention_days": state.cfg.storage.eval_retention_days,
             "purge_interval_s": state.cfg.storage.purge_interval_s,
         },
@@ -1140,6 +1209,7 @@ async def storage_status(request: Request) -> dict[str, Any]:
             "health_events": cutoffs.health_event_at.isoformat(),
             "score_snapshots": cutoffs.score_snapshot_at.isoformat(),
             "route_outcomes": cutoffs.route_outcome_at.isoformat(),
+            "shadow_evidence": cutoffs.shadow_evidence_at.isoformat(),
             "evals": cutoffs.eval_at.isoformat(),
         },
         "last_purge_at": state.last_retention_purge or None,
@@ -1169,6 +1239,7 @@ async def purge_storage(request: Request) -> dict[str, Any]:
         "health_events": summary.health_events,
         "score_snapshots": summary.score_snapshots,
         "route_outcomes": summary.route_outcomes,
+        "shadow_evidence": summary.shadow_evidence,
         "eval_results": summary.eval_results,
         "eval_runs": summary.eval_runs,
     }
@@ -1858,6 +1929,8 @@ canvas { width:100%!important;height:100%!important; }
         <button class="icon-button" id="experiment-rollback" type="button">Rollback</button>
       </div>
       <div id="experiment-status" class="kv-list"><div class="empty-state">Loading experiment status</div></div>
+       <div class="card-head" style="margin-top:14px"><h2>Shadow evidence</h2><span class="muted">off-path candidate calls</span></div>
+       <div id="shadow-evidence-status" class="kv-list"><div class="empty-state">No shadow evidence</div></div>
     </article>
     <article class="card" style="margin-bottom:14px">
       <div class="card-head"><h2>Decision calibration</h2><span class="muted">labeled evidence only</span></div>
@@ -2565,7 +2638,20 @@ async function refreshExperiments(){
       configRow("Canary",`${Math.round((status.canary_percent||0)*100)}%`),
       configRow("Minimum samples",String(status.minimum_samples||100)),
       configRow("Rollback",status.rollback_active?"active":"inactive"),
+      configRow("Shadow rate",`${Math.round((status.shadow_sample_rate||0)*100)}%`),
+      configRow("Shadow budget",`${status.shadow_budget_used||0}/${status.shadow_budget_per_hour||0}`),
+      configRow("Shadow profiles",(status.shadow_allowed_profiles||[]).join(", ")||"none"),
     ].join("");
+    try{
+      const evidence=await getJson("/governor/experiments/shadow/evidence");
+      const rows=(evidence.evidence||[]).slice(0,8).map(row=>configRow(
+        `${escapeHtml(row.profile||"unknown")} ${escapeHtml(row.candidate_model_id||"")}`,
+        `${escapeHtml(row.status||"unknown")} · ${row.latency_ms||0} ms`
+      ));
+      document.getElementById("shadow-evidence-status").innerHTML=rows.length?rows.join(""):'<div class="empty-state">No shadow evidence</div>';
+    }catch(e){
+      document.getElementById("shadow-evidence-status").innerHTML='<div class="empty-state">Shadow evidence unavailable</div>';
+    }
   }catch(e){
     document.getElementById("experiment-status").innerHTML='<div class="empty-state">Experiment status unavailable</div>';
   }

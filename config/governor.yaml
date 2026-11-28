@@ -199,6 +199,20 @@ decision:
   canary_minimum_samples: 100
   canary_rollback_failure_rate: 0.20
   canary_rollback_window_s: 3600
+  shadow_sample_rate: 0.01
+  shadow_budget_per_hour: 100
+  shadow_budget_window_s: 3600
+  shadow_ttl_s: 3600
+  shadow_timeout_s: 15.0
+  shadow_max_tokens: 128
+  shadow_allowed_profiles:
+    - coder
+    - coder-high
+    - vision
+    - research
+    - long-context
+    - reasoning
+    - document
   timeout_ms: 1200
   cache_ttl_s: 600
   hard_prompt_tokens: 30000
@@ -261,6 +275,7 @@ evals:
 storage:
   # DSNs come from env: GOVERNOR_DATABASE_URL, GOVERNOR_REDIS_URL
   request_log_retention_days: 30
+  shadow_evidence_retention_days: 30
 
 scoring:
   bayesian_prior_count: 5
