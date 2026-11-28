@@ -34,6 +34,42 @@ async def test_admin_calibration_reports_no_unlabeled_evidence(
     assert response.json()["basis"] == "labeled_eval_or_verified_human_outcome"
 
 
+async def test_admin_catalog_reconciliation_and_approval(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        model_id = "ps/laguna-s-2.1"
+        app.state.gov.quarantined_models.add(model_id)
+        app.state.gov.excluded_models.add(model_id)
+        app.state.gov.catalog_status[model_id] = "quarantined"
+        reconciliation = await client.get("/governor/catalog/reconciliation")
+        approve = await client.post(
+            f"/governor/catalog/{model_id}/approve",
+        )
+        quarantined = await client.post(
+            f"/governor/catalog/{model_id}/quarantine",
+        )
+
+    assert reconciliation.status_code == 200
+    assert model_id in reconciliation.json()["quarantined"]
+    assert approve.status_code == 200
+    assert approve.json()["lifecycle"] == "approved"
+    assert quarantined.status_code == 200
+    assert quarantined.json()["lifecycle"] == "quarantined"
+
+
 async def test_admin_experiment_controls_report_safe_canary_defaults(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,
@@ -453,7 +489,7 @@ async def test_admin_model_detail_ban_and_unban(
     model_id = "ps/laguna-s-2.1"
     app = create_app(
         cfg,
-        Secrets(upstream_api_key="x"),
+        Secrets(database_url="", database_url_sync="", upstream_api_key="x"),
         upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
     )
 

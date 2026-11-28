@@ -39,6 +39,11 @@ class CatalogSyncSummary:
     upstream_id: int
     seen: int
     removed: int
+    added: tuple[str, ...] = ()
+    removed_ids: tuple[str, ...] = ()
+    changed: tuple[str, ...] = ()
+    quarantined: tuple[str, ...] = ()
+    approved: tuple[str, ...] = ()
 
 
 class CatalogRepository:
@@ -59,9 +64,23 @@ class CatalogRepository:
             )
             now = datetime.now(UTC)
             seen_ids = {catalog_model.id for catalog_model in catalog}
+            existing_rows = (
+                await session.execute(
+                    select(Model).where(
+                        Model.upstream_id == upstream.id,
+                    )
+                )
+            ).scalars()
+            existing_by_id = {row.id: row for row in existing_rows}
+            initial_sync = len(existing_by_id) == 0
+            added: list[str] = []
+            removed_ids: list[str] = []
+            changed: list[str] = []
+            quarantined: list[str] = []
+            approved: list[str] = []
 
             for catalog_model in catalog:
-                existing = await session.get(Model, catalog_model.id)
+                existing = existing_by_id.get(catalog_model.id)
                 if existing is None:
                     session.add(
                         Model(
@@ -79,14 +98,32 @@ class CatalogRepository:
                             verified_tools=None,
                             verified_vision=None,
                             verified_at=None,
-                            excluded=False,
-                            excluded_reason=None,
+                            excluded=not initial_sync,
+                            excluded_reason=(
+                                None if initial_sync else "catalog-quarantine:new-model"
+                            ),
                             first_seen_at=now,
                             last_seen_at=now,
                             removed_at=None,
                         )
                     )
+                    added.append(catalog_model.id)
+                    if initial_sync:
+                        approved.append(catalog_model.id)
+                    else:
+                        quarantined.append(catalog_model.id)
                 else:
+                    declared_caps = catalog_model.capabilities.model_dump(by_alias=True)
+                    capability_or_class_changed = (
+                        existing.cls != catalog_model.cls
+                        or existing.provider != catalog_model.provider
+                        or existing.family != catalog_model.family
+                        or existing.tier != catalog_model.tier
+                        or existing.context_window != catalog_model.context
+                        or existing.max_output != catalog_model.max_completion_tokens
+                        or existing.declared_caps != declared_caps
+                        or existing.thinking_levels != catalog_model.thinking_levels
+                    )
                     existing.upstream_id = upstream.id
                     existing.owned_by = catalog_model.owned_by
                     existing.provider = catalog_model.provider
@@ -95,16 +132,31 @@ class CatalogRepository:
                     existing.tier = catalog_model.tier
                     existing.context_window = catalog_model.context
                     existing.max_output = catalog_model.max_completion_tokens
-                    existing.declared_caps = catalog_model.capabilities.model_dump(by_alias=True)
+                    existing.declared_caps = declared_caps
                     existing.thinking_levels = catalog_model.thinking_levels
                     existing.last_seen_at = now
                     existing.removed_at = None
+                    if capability_or_class_changed:
+                        changed.append(catalog_model.id)
+                        if not (
+                            existing.excluded_reason
+                            and existing.excluded_reason.startswith("admin:")
+                        ):
+                            existing.excluded = True
+                            existing.excluded_reason = "catalog-quarantine:changed"
+                        quarantined.append(catalog_model.id)
+                    elif not existing.excluded:
+                        approved.append(catalog_model.id)
 
             removed = 0
             rows = (await session.execute(select(Model))).scalars()
             for existing in rows:
                 if existing.id not in seen_ids and existing.removed_at is None:
                     existing.removed_at = now
+                    existing.excluded = True
+                    existing.excluded_reason = "catalog-quarantine:removed"
+                    removed_ids.append(existing.id)
+                    quarantined.append(existing.id)
                     removed += 1
 
             await session.commit()
@@ -112,6 +164,11 @@ class CatalogRepository:
                 upstream_id=upstream.id,
                 seen=len(seen_ids),
                 removed=removed,
+                added=tuple(sorted(set(added))),
+                removed_ids=tuple(sorted(set(removed_ids))),
+                changed=tuple(sorted(set(changed))),
+                quarantined=tuple(sorted(set(quarantined))),
+                approved=tuple(sorted(set(approved))),
             )
 
     @staticmethod
@@ -149,6 +206,34 @@ class CatalogRepository:
             model.verified_tools = verified_tools
             model.verified_vision = verified_vision
             model.verified_at = now
+            await session.commit()
+            return True
+
+    async def list_model_states(self) -> dict[str, dict[str, object]]:
+        async with self._session_factory() as session:
+            rows = (await session.execute(select(Model))).scalars()
+            return {
+                row.id: {
+                    "excluded": bool(row.excluded),
+                    "excluded_reason": row.excluded_reason,
+                    "removed_at": row.removed_at,
+                }
+                for row in rows
+            }
+
+    async def set_model_exclusion(
+        self,
+        model_id: str,
+        *,
+        excluded: bool,
+        reason: str | None,
+    ) -> bool:
+        async with self._session_factory() as session:
+            model = await session.get(Model, model_id)
+            if model is None:
+                return False
+            model.excluded = excluded
+            model.excluded_reason = reason
             await session.commit()
             return True
 

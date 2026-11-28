@@ -125,7 +125,9 @@ async def chat_completions(
             },
         )
 
-    catalog: list[UpstreamModel] = state.catalog
+    catalog: list[UpstreamModel] = [
+        model for model in state.catalog if model.id not in state.excluded_models
+    ]
 
     headers = {
         "x-governor-session": x_governor_session or "",
@@ -574,6 +576,7 @@ async def chat_completions(
         )
         forced_invalid = (
             forced is None
+            or x_governor_model in state.excluded_models
             or (
                 forced.cls != "chat"
                 and not (cfg.profiles[profile].requires.systemone and forced.cls == "decision")

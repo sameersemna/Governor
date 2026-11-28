@@ -6,7 +6,14 @@ from collections import Counter
 
 import pytest
 
-from governor.catalog import UpstreamModel, candidates_for, family_of, prior_for
+from governor.catalog import (
+    DeclaredCapabilities,
+    UpstreamModel,
+    candidates_for,
+    catalog_diff,
+    family_of,
+    prior_for,
+)
 from governor.config import GovernorConfig
 
 
@@ -111,6 +118,47 @@ def test_profile_candidates(cfg: GovernorConfig, catalog: list[UpstreamModel]) -
     assert all(m.tier == "free" for m in reasoning)
     assert all(m.cls == "chat" and m.capabilities.pdf for m in document)
     assert all(m.tier == "free" for m in document)
+
+
+def test_catalog_diff_detects_added_removed_and_changed_models(
+    catalog: list[UpstreamModel],
+) -> None:
+    existing = catalog[0]
+    changed = existing.model_copy(
+        update={
+            "cls": "special",
+            "capabilities": DeclaredCapabilities(
+                tools=False,
+                vision=True,
+                reasoning=True,
+            ),
+        }
+    )
+    new_model = UpstreamModel(
+        id="test/new-catalog-model",
+        owned_by="test",
+        cls="chat",
+        tier="free",
+        provider="test",
+        family="new-catalog-model",
+        capabilities=DeclaredCapabilities(tools=True),
+        context_length=128000,
+    )
+    previous = {existing.id: existing}
+    diff = catalog_diff(
+        previous,
+        [changed, new_model],
+    )
+
+    assert diff.added == ("test/new-catalog-model",)
+    assert diff.removed == ()
+    assert diff.changed == (existing.id,)
+
+    removed_diff = catalog_diff(
+        previous,
+        [new_model],
+    )
+    assert removed_diff.removed == (existing.id,)
 
 
 def test_priors_most_specific_wins(cfg: GovernorConfig) -> None:

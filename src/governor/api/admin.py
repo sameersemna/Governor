@@ -15,6 +15,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
 from governor.catalog import candidates_for, prior_for
+from governor.db.repositories import CatalogRepository
 from governor.health import HealthState, ModelHealth
 from governor.probes import run_liveness_probe
 from governor.router.calibration import calibration_summary
@@ -60,6 +61,42 @@ def _authorized(request: Request) -> bool:
 def _guard(request: Request) -> None:
     if not _authorized(request):
         raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+@router.get("/governor/catalog/reconciliation")
+async def catalog_reconciliation(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    return {
+        "added": list(state.catalog_reconciliation["added"]),
+        "removed": list(state.catalog_reconciliation["removed"]),
+        "changed": list(state.catalog_reconciliation["changed"]),
+        "quarantined": sorted(state.quarantined_models),
+        "approved": sorted(
+            model_id
+            for model_id in state.catalog_status
+            if state.catalog_status[model_id] == "approved"
+        ),
+        "manual_excluded": sorted(state.manual_excluded_models),
+    }
+
+
+@router.post("/governor/catalog/{model_id:path}/approve")
+async def approve_catalog_model(request: Request, model_id: str) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if not await state.approve_catalog_model(model_id):
+        raise HTTPException(status_code=404, detail="Unknown catalog model")
+    return {"id": model_id, "lifecycle": "approved"}
+
+
+@router.post("/governor/catalog/{model_id:path}/quarantine")
+async def quarantine_catalog_model(request: Request, model_id: str) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if not await state.quarantine_catalog_model(model_id):
+        raise HTTPException(status_code=404, detail="Unknown catalog model")
+    return {"id": model_id, "lifecycle": "quarantined"}
 
 
 @router.get("/governor/models")
@@ -146,7 +183,8 @@ async def ban_model(request: Request, model_id: str, body: BanRequest) -> dict[s
     model = next((item for item in state.catalog if item.id == model_id), None)
     if model is None:
         raise HTTPException(status_code=404, detail=f"Unknown model: {model_id}")
-    state.excluded_models.add(model_id)
+    state.manual_excluded_models.add(model_id)
+    state.excluded_models = set(state.manual_excluded_models) | set(state.catalog_excluded_models)
     await state.health_store.set(
         ModelHealth(
             model_id=model_id,
@@ -154,6 +192,16 @@ async def ban_model(request: Request, model_id: str, body: BanRequest) -> dict[s
             last_failure=None,
         )
     )
+    if state.database_engine is not None:
+        try:
+            repository = CatalogRepository(state.database_engine)
+            await repository.set_model_exclusion(
+                model_id,
+                excluded=True,
+                reason=f"admin:{body.reason}",
+            )
+        except Exception:
+            pass
     return {"id": model_id, "excluded": True, "reason": body.reason}
 
 
@@ -164,14 +212,29 @@ async def unban_model(request: Request, model_id: str) -> dict[str, Any]:
     model = next((item for item in state.catalog if item.id == model_id), None)
     if model is None:
         raise HTTPException(status_code=404, detail=f"Unknown model: {model_id}")
-    state.excluded_models.discard(model_id)
+    state.manual_excluded_models.discard(model_id)
+    state.excluded_models = set(state.manual_excluded_models) | set(state.catalog_excluded_models)
     await state.health_store.set(
         ModelHealth(
             model_id=model_id,
             state=HealthState.UNKNOWN,
         )
     )
-    return {"id": model_id, "excluded": False}
+    if state.database_engine is not None:
+        try:
+            repository = CatalogRepository(state.database_engine)
+            catalog_excluded = model_id in state.catalog_excluded_models
+            await repository.set_model_exclusion(
+                model_id,
+                excluded=catalog_excluded,
+                reason=("catalog-quarantine:manual" if catalog_excluded else None),
+            )
+        except Exception:
+            pass
+    return {
+        "id": model_id,
+        "excluded": model_id in state.catalog_excluded_models,
+    }
 
 
 @router.post("/governor/probe/{model_id:path}")
@@ -1325,6 +1388,10 @@ canvas { width:100%!important;height:100%!important; }
         <button class="filter-button" type="button" data-health="excluded">Excluded</button>
       </div>
     </div>
+    <article class="card" id="catalog-reconciliation" style="margin-bottom:14px">
+      <div class="card-head"><h2>Catalog reconciliation</h2><span class="muted" id="catalog-reconciliation-updated">Loading...</span></div>
+      <div class="kv-list" id="catalog-reconciliation-summary"><div class="empty-state">Loading catalog status...</div></div>
+    </article>
     <article class="card">
       <div class="card-head"><h2>Routing model pool</h2><span class="muted" id="model-count">Loading...</span></div>
       <div class="table-wrap"><table>
@@ -2278,6 +2345,22 @@ async function renderDecisions(){
     document.getElementById("decision-source-breakdown").innerHTML='<div class="empty-state">Decision evidence unavailable</div>';
   }
 }
+async function refreshCatalogReconciliation(){
+ try{
+   const status=await getJson("/governor/catalog/reconciliation");
+   document.getElementById("catalog-reconciliation-updated").textContent=new Date().toLocaleTimeString();
+   document.getElementById("catalog-reconciliation-summary").innerHTML=[
+     configRow("Added",String(status.added?.length||0)),
+     configRow("Removed",String(status.removed?.length||0)),
+     configRow("Changed",String(status.changed?.length||0)),
+     configRow("Quarantined",String(status.quarantined?.length||0)),
+     configRow("Approved",String(status.approved?.length||0)),
+   ].join("");
+ }catch(e){
+   document.getElementById("catalog-reconciliation-updated").textContent="Unavailable";
+   document.getElementById("catalog-reconciliation-summary").innerHTML='<div class="empty-state">Catalog reconciliation unavailable</div>';
+ }
+}
 function activateTab(tab){
   if(!tabMeta[tab])tab="overview";
   document.body.classList.toggle("chat-active", tab === "chat");
@@ -2297,7 +2380,7 @@ function activateTab(tab){
   document.getElementById("page-title").textContent=tabMeta[tab].title;
   document.getElementById("subtitle").textContent=tabMeta[tab].subtitle;
   if(location.hash!=="#"+tab)history.replaceState(null,"","#"+tab);
-  if(tab==="models")renderModels();
+  if(tab==="models"){renderModels();refreshCatalogReconciliation();}
   if(tab==="routes")renderRoutes();
   if(tab==="requests")renderRequests();
   if(tab==="metrics")renderMetrics();

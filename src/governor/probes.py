@@ -428,9 +428,13 @@ class GovernorScheduler:
         await self.state.refresh_catalog()
 
     async def _liveness_active(self) -> None:
-        ids = [model.id for model in self.state.catalog if model.cls == "chat"][
-            : self.cfg.health.active_set_size
-        ]
+        ids = [
+            model.id
+            for model in self.state.catalog
+            if model.cls == "chat"
+            and model.id not in self.state.excluded_models
+            and model.id not in self.state.quarantined_models
+        ][: self.cfg.health.active_set_size]
         now = time.time()
 
         async def probe(model_id: str) -> None:
@@ -451,7 +455,13 @@ class GovernorScheduler:
         )
 
     async def _full_sweep(self) -> None:
-        ids = [model.id for model in self.state.catalog if model.cls == "chat"]
+        ids = [
+            model.id
+            for model in self.state.catalog
+            if model.cls == "chat"
+            and model.id not in self.state.excluded_models
+            and model.id not in self.state.quarantined_models
+        ]
         now = time.time()
 
         async def probe(model_id: str) -> None:
@@ -472,7 +482,13 @@ class GovernorScheduler:
         )
 
     async def _rotating_pool_sweep(self) -> None:
-        chat_ids = [model.id for model in self.state.catalog if model.cls == "chat"]
+        chat_ids = [
+            model.id
+            for model in self.state.catalog
+            if model.cls == "chat"
+            and model.id not in self.state.excluded_models
+            and model.id not in self.state.quarantined_models
+        ]
         if not chat_ids:
             return
 

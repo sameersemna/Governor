@@ -63,6 +63,53 @@ async def test_models_endpoint_lists_profiles(
             assert h.json()["catalog_size"] == 625
 
 
+async def test_catalog_refresh_quarantines_new_model(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with LifespanManager(app):
+        fake_upstream.models_payload["data"].append(
+            {
+                "id": "test/new-catalog-model",
+                "owned_by": "test",
+                "object": "model",
+                "context_length": 128000,
+                "max_completion_tokens": 64000,
+                "capabilities": {
+                    "tools": True,
+                    "vision": False,
+                    "reasoning": False,
+                    "imageOutput": False,
+                },
+            }
+        )
+        await app.state.gov.refresh_catalog()
+
+        assert "test/new-catalog-model" in app.state.gov.quarantined_models
+        assert "test/new-catalog-model" in app.state.gov.excluded_models
+        assert app.state.gov.catalog_status["test/new-catalog-model"] == "quarantined"
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://gov") as client:
+            response = await client.post(
+                "/v1/chat/completions",
+                json={
+                    "model": "coder",
+                    "messages": [{"role": "user", "content": "Hello"}],
+                    "stream": False,
+                },
+                headers={"x-governor-model": "test/new-catalog-model"},
+            )
+
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "invalid_forced_model"
+
+
 async def test_lifespan_keeps_profiles_when_catalog_upstream_is_down(
     cfg: GovernorConfig,
 ) -> None:

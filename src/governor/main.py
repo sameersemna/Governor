@@ -18,7 +18,7 @@ from redis.asyncio import Redis
 
 from governor.api.admin import router as admin_router
 from governor.api.openai import router as openai_router
-from governor.catalog import UpstreamModel, parse_models
+from governor.catalog import UpstreamModel, catalog_diff, parse_models
 from governor.config import GovernorConfig, Secrets, load_config
 from governor.db import create_database_engine
 from governor.db.repositories import (
@@ -66,6 +66,19 @@ class AppState:
         self.catalog: list[UpstreamModel] = []
         self.catalog_loaded_at: float = 0.0
         self.excluded_models: set[str] = set()
+        self.manual_excluded_models: set[str] = set()
+        self.catalog_excluded_models: set[str] = set()
+        self.quarantined_models: set[str] = set()
+        self.removed_models: set[str] = set()
+        self.catalog_status: dict[str, str] = {}
+        self.known_catalog: dict[str, UpstreamModel] = {}
+        self.catalog_reconciliation: dict[str, list[str]] = {
+            "added": [],
+            "removed": [],
+            "changed": [],
+            "quarantined": [],
+            "approved": [],
+        }
         self.route_legs: dict[str, list[dict[str, Any]]] = {}
         self.route_decisions: dict[str, dict[str, Any]] = {}
         self.calibration_pairs: list[tuple[float, float]] = []
@@ -157,13 +170,14 @@ class AppState:
 
     async def refresh_catalog(self) -> None:
         try:
-            self.catalog = await self.upstream.list_models()
+            live_catalog = await self.upstream.list_models()
             self.catalog_loaded_at = time.time()
         except Exception as exc:
             structlog.get_logger("governor.catalog").warning(
                 "catalog_refresh.degraded",
                 error_type=type(exc).__name__,
             )
+            live_catalog = None
             if not self.catalog:
                 try:
                     payload = json.loads(
@@ -172,26 +186,153 @@ class AppState:
                             encoding="utf-8",
                         )
                     )
-                    self.catalog = parse_models(payload, self.cfg.catalog)
+                    live_catalog = parse_models(payload, self.cfg.catalog)
                     self.catalog_loaded_at = time.time()
                 except Exception as fixture_exc:
                     structlog.get_logger("governor.catalog").error(
                         "catalog_snapshot.unavailable",
                         error_type=type(fixture_exc).__name__,
                     )
+        if live_catalog is not None:
+            diff = catalog_diff(self.known_catalog, live_catalog)
+            live_by_id = {model.id: model for model in live_catalog}
+
+            if not self.known_catalog:
+                for model_id in live_by_id:
+                    self.catalog_status.setdefault(model_id, "approved")
+            else:
+                for model_id in diff.added:
+                    self.quarantined_models.add(model_id)
+                    self.catalog_excluded_models.add(model_id)
+                    self.catalog_status[model_id] = "quarantined"
+                for model_id in diff.removed:
+                    self.removed_models.add(model_id)
+                    self.catalog_excluded_models.add(model_id)
+                    self.catalog_status[model_id] = "removed"
+                for model_id in diff.changed:
+                    self.quarantined_models.add(model_id)
+                    self.catalog_excluded_models.add(model_id)
+                    self.catalog_status[model_id] = "quarantined"
+
+                for model_id in set(live_by_id) - set(diff.added) - set(diff.changed):
+                    if (
+                        model_id not in self.quarantined_models
+                        and model_id not in self.removed_models
+                    ):
+                        self.catalog_status.setdefault(model_id, "approved")
+
+            self.catalog = live_catalog
+            self.known_catalog = live_by_id
+            self.catalog_reconciliation = {
+                "added": list(diff.added),
+                "removed": list(diff.removed),
+                "changed": list(diff.changed),
+                "quarantined": sorted(self.quarantined_models),
+                "approved": sorted(
+                    model_id
+                    for model_id in live_by_id
+                    if self.catalog_status.get(model_id, "approved") == "approved"
+                ),
+            }
+            self.excluded_models = set(self.manual_excluded_models) | set(
+                self.catalog_excluded_models
+            )
+
         if self.database_engine is not None:
             try:
                 repository = CatalogRepository(self.database_engine)
-                await repository.sync_catalog(
+                summary = await repository.sync_catalog(
                     self.cfg.upstream.name,
                     self.cfg.upstream.base_url,
                     self.catalog,
+                )
+                for model_id in summary.quarantined:
+                    self.quarantined_models.add(model_id)
+                    self.catalog_excluded_models.add(model_id)
+                    self.catalog_status[model_id] = "quarantined"
+                for model_id in summary.removed_ids:
+                    self.removed_models.add(model_id)
+                    self.catalog_excluded_models.add(model_id)
+                    self.catalog_status[model_id] = "removed"
+                for model_id in summary.approved:
+                    if model_id not in self.quarantined_models:
+                        self.catalog_status.setdefault(model_id, "approved")
+                states = await repository.list_model_states()
+                for model_id, state in states.items():
+                    reason = str(state.get("excluded_reason") or "")
+                    if state.get("excluded"):
+                        if reason.startswith("catalog-quarantine:"):
+                            self.quarantined_models.add(model_id)
+                            self.catalog_excluded_models.add(model_id)
+                            self.catalog_status[model_id] = "quarantined"
+                        elif reason.startswith("catalog-removed:"):
+                            self.removed_models.add(model_id)
+                            self.catalog_excluded_models.add(model_id)
+                            self.catalog_status[model_id] = "removed"
+                        elif reason.startswith("admin:"):
+                            self.manual_excluded_models.add(model_id)
+                        else:
+                            self.catalog_excluded_models.add(model_id)
+                self.excluded_models = set(self.manual_excluded_models) | set(
+                    self.catalog_excluded_models
+                )
+                self.catalog_reconciliation["quarantined"] = sorted(self.quarantined_models)
+                self.catalog_reconciliation["approved"] = sorted(
+                    model_id
+                    for model_id in self.known_catalog
+                    if self.catalog_status.get(model_id, "approved") == "approved"
                 )
             except Exception as exc:
                 structlog.get_logger("governor.db").warning(
                     "catalog_sync.degraded",
                     error_type=type(exc).__name__,
                 )
+
+    async def approve_catalog_model(self, model_id: str) -> bool:
+        if model_id not in self.known_catalog:
+            return False
+        self.quarantined_models.discard(model_id)
+        self.catalog_excluded_models.discard(model_id)
+        self.catalog_status[model_id] = "approved"
+        self.excluded_models = set(self.manual_excluded_models) | set(self.catalog_excluded_models)
+        if self.database_engine is not None:
+            try:
+                repository = CatalogRepository(self.database_engine)
+                await repository.set_model_exclusion(
+                    model_id,
+                    excluded=False,
+                    reason=None,
+                )
+            except Exception as exc:
+                structlog.get_logger("governor.db").warning(
+                    "catalog_approve.degraded",
+                    model_id=model_id,
+                    error_type=type(exc).__name__,
+                )
+        return True
+
+    async def quarantine_catalog_model(self, model_id: str) -> bool:
+        if model_id not in self.known_catalog:
+            return False
+        self.quarantined_models.add(model_id)
+        self.catalog_excluded_models.add(model_id)
+        self.catalog_status[model_id] = "quarantined"
+        self.excluded_models = set(self.manual_excluded_models) | set(self.catalog_excluded_models)
+        if self.database_engine is not None:
+            try:
+                repository = CatalogRepository(self.database_engine)
+                await repository.set_model_exclusion(
+                    model_id,
+                    excluded=True,
+                    reason="catalog-quarantine:manual",
+                )
+            except Exception as exc:
+                structlog.get_logger("governor.db").warning(
+                    "catalog_quarantine.degraded",
+                    model_id=model_id,
+                    error_type=type(exc).__name__,
+                )
+        return True
 
 
 def create_app(

@@ -142,6 +142,8 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert "[.18,.26,.22,.42,.38,.61,.52,.76,.68,.83,.72,.96]" not in html
     assert "System One decision" in html
     assert "governor_decision_total" in html
+    assert 'id="catalog-reconciliation"' in html
+    assert '"/governor/catalog/reconciliation"' in html
 
 
 async def test_status_ui_has_viewport_safe_mobile_chat_layout(

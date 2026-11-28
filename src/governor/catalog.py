@@ -11,8 +11,10 @@ This module is pure (no I/O) so it is trivially testable against
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -20,6 +22,50 @@ from pydantic import BaseModel, Field
 from governor.config import CatalogConfig, ModelClass, ProfileConfig
 
 Tier = Literal["free", "paid"]
+
+
+@dataclass(frozen=True)
+class CatalogDiff:
+    added: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
+    changed: tuple[str, ...] = ()
+
+
+def _catalog_fingerprint(model: UpstreamModel) -> str:
+    return json.dumps(
+        {
+            "cls": model.cls,
+            "provider": model.provider,
+            "family": model.family,
+            "tier": model.tier,
+            "owned_by": model.owned_by,
+            "context_window": model.context,
+            "max_output": model.max_completion_tokens,
+            "capabilities": model.capabilities.model_dump(by_alias=True),
+            "thinking_levels": model.thinking_levels,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def catalog_diff(
+    previous: dict[str, UpstreamModel],
+    current: Iterable[UpstreamModel],
+) -> CatalogDiff:
+    """Return sorted additions, removals and capability/class drift."""
+    current_by_id = {model.id: model for model in current}
+    added = tuple(sorted(set(current_by_id) - set(previous)))
+    removed = tuple(sorted(set(previous) - set(current_by_id)))
+    changed = tuple(
+        sorted(
+            model_id
+            for model_id, model in current_by_id.items()
+            if model_id in previous
+            and _catalog_fingerprint(model) != _catalog_fingerprint(previous[model_id])
+        )
+    )
+    return CatalogDiff(added=added, removed=removed, changed=changed)
 
 
 class DeclaredCapabilities(BaseModel):

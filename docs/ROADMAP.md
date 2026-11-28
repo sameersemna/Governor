@@ -87,11 +87,54 @@ when individual upstream models are down.
   cascade/critique fallback alternatives.
 - [x] Capability pseudo-model profiles — `agent`, `research`, `long-context`, `reasoning`,
   and `document` route only concrete free chat candidates matching their declared capabilities.
+- Automation backlog and human-gate research — see
+  [AUTOMATION_AUTOPILOT_RESEARCH.md](./AUTOMATION_AUTOPILOT_RESEARCH.md).
 - `/v1/responses` and Anthropic `/v1/messages` front-ends (Claude Code direct)
 - Real per-model prices → true cost score and a daily paid-spend budget cap
 - Embedding-based kNN router trained on own request_log + eval outcomes
 - Multiple upstreams (9Router + direct Ollama on the GB10) with per-upstream health
 - Self-host Arch-Router-1.5B as an extra local decision model (watch GB10 GPU temp/load)
+
+## Phase 4 — Governor autopilot (P4)
+
+Goal: remove routine model-operations work inside explicit policy boundaries while preserving
+human approval for data-policy, evaluator, new-provider and consequential promotion decisions.
+
+- [x] **P4-T1 Catalog reconciliation and quarantine** — reconcile live 9Router models
+  with durable catalog state; detect additions/removals/class/capability drift; put new or
+  changed models into quarantine until approved; expose reconcile/approve/quarantine actions.
+  *Accept:* fake-upstream catalog tests prove new models are quarantined, removals are excluded,
+  class/capability drift is detected, approved existing models remain routable, and reconcile
+  status is visible through the admin API/UI.
+- [ ] **P4-T2 Configuration validation and publication** — validate profile requirements,
+  regex cycles, fallback IDs, weights, thresholds and secret presence; publish atomically.
+- [ ] **P4-T3 Alert and notification rules** — add alert rules and bounded notification hooks
+  for stale catalog, no candidates, fallback exhaustion, storage degradation, timeouts,
+  midstream interruption and sweep failure.
+- [ ] **P4-T4 Retention and purge** — scheduled, auditable purge of request logs, traces,
+  probes, score snapshots, replay runs and shadow/audit data with legal holds.
+- [ ] **P4-T5 Scheduled live smoke** — scheduled post-deploy and periodic live checks for
+  health, profiles, stream, tools, vision, text2image and systemone with spend guards.
+- [ ] **P4-T6 Capability conformance matrix** — verify search, PDF, reasoning, audio, image
+  output, modalities and structured output; store support, timestamp, fixture and failure class.
+- [ ] **P4-T7 Downstream outcome ingestion** — link route IDs to explicit outcomes with basis,
+  label source, timestamp and privacy metadata; feed only verified labels into calibration.
+- [ ] **P4-T8 Replay suite expansion** — complete replay suites for every profile and route,
+  with versioned datasets, prompts, graders, model identities and policy.
+- [ ] **P4-T9 Shadow traffic** — add side-effect-free shadow sampling, budgets, TTL, allowed
+  profiles and persisted candidate evidence.
+- [ ] **P4-T10 Canary controller** — progressive shadow/canary/rollback with minimum exposure,
+  statistical/operational guardrails and human-gated promotion for new providers/evaluators.
+- [ ] **P4-T11 Statistical score recalibration** — recompute quality/reliability/latency/cost
+  with sample counts and confidence; version priors and policy weights.
+- [ ] **P4-T12 Price/quota discovery** — reconcile prices, account quotas, metadata age,
+  unknown values and spend caps.
+- [ ] **P4-T13 Self-healing profile controls** — maintenance/kill-switch/profile disablement
+  inside policy bounds with last-known-good rollback.
+- [ ] **P4-T14 Secret lifecycle** — approved secret references, credential tests, safe
+  rotation/revoke and rollback.
+- [ ] **P4-T15 Realtime UI controls** — SSE/WebSocket health, route, experiment and replay
+  updates with confirmation-based policy-gated mutations.
 
 ## Open questions
 

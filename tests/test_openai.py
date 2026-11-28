@@ -439,7 +439,7 @@ async def test_chat_completion_cut_stream_records_protocol_not_ok(
     fake_upstream.script("ps/laguna-s-2.1", Behaviour.cut_stream("partial "))
     app = create_app(
         cfg,
-        Secrets(upstream_api_key="x"),
+        Secrets(database_url="", database_url_sync="", upstream_api_key="x"),
         upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
     )
     async with (
@@ -456,6 +456,7 @@ async def test_chat_completion_cut_stream_records_protocol_not_ok(
                 "messages": [{"role": "user", "content": "Stream hello"}],
                 "stream": True,
             },
+            headers={"x-governor-model": "ps/laguna-s-2.1"},
         ) as response,
     ):
         body = await response.aread()
