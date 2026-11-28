@@ -1393,7 +1393,7 @@ canvas { width:100%!important;height:100%!important; }
     <div class="chat-layout">
       <article class="card chat-panel">
         <div class="chat-messages" id="chat-messages" aria-live="polite" aria-label="Chat transcript">
-          <div class="chat-empty" id="chat-empty"><strong>Test a Governor profile</strong>Choose coder, coder-high, vision, text2image, systemone, or agent and send a prompt.</div>
+          <div class="chat-empty" id="chat-empty"><strong>Test a Governor profile</strong>Choose coder, coder-high, vision, text2image, systemone, agent, research, or long-context and send a prompt.</div>
         </div>
         <div class="chat-composer">
           <div class="chat-toolbar">
@@ -1417,6 +1417,9 @@ canvas { width:100%!important;height:100%!important; }
           </div>
           <div class="chat-profile-options" id="chat-research-panel" hidden>
             <span class="muted">Research · search-capable chat models · source-aware synthesis</span>
+          </div>
+          <div class="chat-profile-options" id="chat-long-context-panel" hidden>
+            <span class="muted">Long context · 1M-token-plus chat models · repositories and transcripts</span>
           </div>
           <div class="chat-image-preview" id="chat-image-preview" hidden aria-label="Generated image preview"></div>
           <div class="chat-input-row">
@@ -1939,16 +1942,19 @@ function updateChatProfileUI(){
   const text2image=chatProfile==="text2image";
   const agent=chatProfile==="agent";
   const research=chatProfile==="research";
+  const longContext=chatProfile==="long-context";
   const systemonePanel=document.getElementById("chat-systemone-panel");
   const text2imagePanel=document.getElementById("chat-text2image-panel");
   const agentPanel=document.getElementById("chat-agent-panel");
   const researchPanel=document.getElementById("chat-research-panel");
+  const longContextPanel=document.getElementById("chat-long-context-panel");
   const stream=document.getElementById("chat-stream-toggle");
   const prompt=document.getElementById("chat-prompt");
   if(systemonePanel)systemonePanel.hidden=!systemone;
   if(text2imagePanel)text2imagePanel.hidden=!text2image;
   if(agentPanel)agentPanel.hidden=!agent;
   if(researchPanel)researchPanel.hidden=!research;
+  if(longContextPanel)longContextPanel.hidden=!longContext;
   if(stream){
     stream.checked=false;
     stream.disabled=systemone||text2image;
@@ -1962,6 +1968,8 @@ function updateChatProfileUI(){
       ? "Describe the task for a tool-calling agent..."
       : research
       ? "Describe the topic or question to research..."
+      : longContext
+      ? "Paste or describe the large context to analyze..."
       : "Message a Governor profile...";
   }
   document.getElementById("chat-profile-value").textContent=chatProfile;

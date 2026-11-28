@@ -53,7 +53,7 @@ Use the sidebar to open dedicated views:
 - **Requests**: filterable memory/durable request history with route IDs and outcome details
 - **Metrics**: Prometheus-backed request, fallback, TTFT, and model-state metric breakdown
 - **Routes**: System One decision source, task type, complexity, cache/duration, chain attempts, and score source
-- **Chat**: test `coder`, `coder-high`, `vision`, `text2image`, `systemone`, `agent`, and `research`; image profiles
+- **Chat**: test `coder`, `coder-high`, `vision`, `text2image`, `systemone`, `agent`, `research`, and `long-context`; image profiles
   show generated previews and System One profiles expose JSON questions. The response panel
   shows the actual upstream 9Router model, route ID, fallbacks, and routing reason
 - **Settings**: read-only server, upstream, routing, health, decision, and profile configuration

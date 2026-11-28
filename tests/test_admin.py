@@ -199,6 +199,7 @@ async def test_admin_route_list_and_safe_config(
         "systemone",
         "agent",
         "research",
+        "long-context",
     }
     assert "api_keys" not in config.json()
     assert "database_url" not in config.json()

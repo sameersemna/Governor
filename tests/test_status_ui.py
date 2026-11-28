@@ -101,6 +101,8 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert "tool-calling" in html
     assert "research" in html
     assert "search-capable" in html
+    assert "long-context" in html
+    assert "1M" in html
     assert 'getJson("/v1/models")' in html
     assert "data-profile=" not in html
     assert 'id="chat-prompt"' in html
