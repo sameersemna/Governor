@@ -9,12 +9,14 @@ from collections import Counter
 from contextlib import suppress
 from typing import Any
 
+import yaml
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
 from governor.catalog import candidates_for, prior_for
+from governor.config import GovernorConfig, validate_governor_config
 from governor.db.repositories import CatalogRepository
 from governor.health import HealthState, ModelHealth
 from governor.probes import run_liveness_probe
@@ -26,6 +28,10 @@ router = APIRouter()
 
 class BanRequest(BaseModel):
     reason: str = ""
+
+
+class ConfigPublishRequest(BaseModel):
+    content: str
 
 
 class DownstreamOutcomeRequest(BaseModel):
@@ -878,6 +884,55 @@ async def calibration(request: Request) -> dict[str, Any]:
         "brier_score": summary.brier_score,
         "basis": "labeled_eval_or_verified_human_outcome",
         "http_success_excluded": True,
+    }
+
+
+@router.get("/governor/config/validate")
+async def validate_current_config(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    issues = validate_governor_config(state.cfg.model_dump(mode="python"))
+    return {
+        "valid": not issues,
+        "issues": list(issues),
+        "version": state.config_version,
+    }
+
+
+@router.post("/governor/config/publish")
+async def publish_config(request: Request, body: ConfigPublishRequest) -> dict[str, Any]:
+    _guard(request)
+    try:
+        raw = yaml.safe_load(body.content) or {}
+    except yaml.YAMLError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"issues": [f"yaml: {exc}"]},
+        ) from exc
+    if not isinstance(raw, dict):
+        raise HTTPException(
+            status_code=400,
+            detail={"issues": ["root: configuration must be a YAML mapping"]},
+        )
+    issues = validate_governor_config(raw)
+    if issues:
+        raise HTTPException(
+            status_code=400,
+            detail={"issues": list(issues)},
+        )
+    state = request.app.state.gov
+    new_cfg = GovernorConfig.model_validate(raw)
+    state.last_good_config = state.cfg.model_copy(deep=True)
+    state.cfg = new_cfg
+    state.upstream.cfg = new_cfg
+    state.decision_client.cfg = new_cfg
+    state.config_version += 1
+    state.config_published_at = time.time()
+    return {
+        "published": True,
+        "valid": True,
+        "version": state.config_version,
+        "published_at": state.config_published_at,
     }
 
 

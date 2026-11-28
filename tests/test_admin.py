@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import httpx
+import yaml
 from asgi_lifespan import LifespanManager
 
 from governor.config import GovernorConfig, Secrets
@@ -68,6 +69,49 @@ async def test_admin_catalog_reconciliation_and_approval(
     assert approve.json()["lifecycle"] == "approved"
     assert quarantined.status_code == 200
     assert quarantined.json()["lifecycle"] == "quarantined"
+
+
+async def test_admin_config_validate_and_publish_is_atomic(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        validation = await client.get("/governor/config/validate")
+        invalid = await client.post(
+            "/governor/config/publish",
+            json={"content": yaml.safe_dump({"server": {"port": 0}}, sort_keys=True)},
+        )
+        before = app.state.gov.cfg.model_dump(mode="python")
+        valid = await client.post(
+            "/governor/config/publish",
+            json={
+                "content": yaml.safe_dump(
+                    cfg.model_dump(mode="python"),
+                    sort_keys=True,
+                )
+            },
+        )
+        after = app.state.gov.cfg.model_dump(mode="python")
+
+    assert validation.status_code == 200
+    assert validation.json()["valid"] is True
+    assert invalid.status_code == 400
+    assert invalid.json()["detail"]["issues"]
+    assert before == after
+    assert valid.status_code == 200
+    assert valid.json()["published"] is True
+    assert valid.json()["version"] == 1
 
 
 async def test_admin_experiment_controls_report_safe_canary_defaults(

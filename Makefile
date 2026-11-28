@@ -1,4 +1,4 @@
-.PHONY: install fmt lint type test check coverage run snapshot probe-decision up down db-init
+.PHONY: install fmt lint type test check coverage run snapshot probe-decision validate-config up down db-init
 
 install:
 	uv sync
@@ -33,6 +33,9 @@ snapshot:
 
 probe-decision:
 	uv run python scripts/probe_decision_model.py
+
+validate-config:
+	uv run python scripts/validate_config.py
 
 up:
 	docker compose up -d --build

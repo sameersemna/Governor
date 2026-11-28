@@ -60,6 +60,9 @@ class AppState:
         upstream_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.cfg = cfg
+        self.last_good_config = cfg.model_copy(deep=True)
+        self.config_version = 0
+        self.config_published_at = 0.0
         self.upstream = upstream
         self.secrets = secrets
         self.upstream_transport = upstream_transport

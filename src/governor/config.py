@@ -7,11 +7,12 @@ overridden with ``GOVERNOR_CONFIG``.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ModelClass = Literal["chat", "decision", "combo", "router", "alias", "preset", "batch", "special"]
@@ -20,7 +21,7 @@ Pattern = Literal["single", "cascade", "critique"]
 
 class ServerConfig(BaseModel):
     host: str = "0.0.0.0"
-    port: int = 20140
+    port: int = Field(default=20140, ge=1, le=65535)
     rewrite_model_field: bool = True
     max_request_body_bytes: int = Field(default=8 * 1024 * 1024, ge=1024)
 
@@ -64,10 +65,10 @@ class Requirements(BaseModel):
 
 
 class Weights(BaseModel):
-    quality: float = 0.5
-    reliability: float = 0.25
-    latency: float = 0.15
-    cost: float = 0.10
+    quality: float = Field(default=0.5, ge=0.0, le=1.0)
+    reliability: float = Field(default=0.25, ge=0.0, le=1.0)
+    latency: float = Field(default=0.15, ge=0.0, le=1.0)
+    cost: float = Field(default=0.10, ge=0.0, le=1.0)
 
 
 class ProfileConfig(BaseModel):
@@ -152,7 +153,7 @@ class EvalsConfig(BaseModel):
 
 
 class StorageConfig(BaseModel):
-    request_log_retention_days: int = 30
+    request_log_retention_days: int = Field(default=30, ge=1)
 
 
 class ScoringConfig(BaseModel):
@@ -213,3 +214,80 @@ def load_config(path: str | Path | None = None) -> GovernorConfig:
     with p.open(encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
     return GovernorConfig.model_validate(raw)
+
+
+def validate_governor_config(raw: dict[str, Any]) -> tuple[str, ...]:
+    """Validate schema and cross-field invariants; never infer missing policy."""
+    issues: list[str] = []
+    try:
+        cfg = GovernorConfig.model_validate(raw)
+    except ValidationError as exc:
+        for error in exc.errors():
+            location = ".".join(str(item) for item in error["loc"])
+            issues.append(f"{location}: {error['msg']}")
+        catalog_raw = raw.get("catalog")
+        if isinstance(catalog_raw, dict):
+            rules_raw = catalog_raw.get("rules")
+            if isinstance(rules_raw, list):
+                for rule_index, rule in enumerate(rules_raw):
+                    if not isinstance(rule, dict):
+                        continue
+                    pattern = rule.get("id_regex")
+                    if isinstance(pattern, str):
+                        try:
+                            re.compile(pattern)
+                        except re.error as regex_exc:
+                            issues.append(
+                                f"catalog.rules[{rule_index}.id_regex]: invalid regex: {regex_exc}"
+                            )
+        decision_raw = raw.get("decision")
+        if isinstance(decision_raw, dict):
+            chain = decision_raw.get("chain")
+            if isinstance(chain, list):
+                duplicate = sorted(
+                    model_id
+                    for model_id in set(chain)
+                    if isinstance(model_id, str) and chain.count(model_id) > 1
+                )
+                if duplicate:
+                    issues.append("decision.chain: duplicate model IDs: " + ", ".join(duplicate))
+        return tuple(sorted(set(issues)))
+
+    for rule_index, rule in enumerate(cfg.catalog.rules):
+        if rule.id_regex:
+            try:
+                re.compile(rule.id_regex)
+            except re.error as exc:
+                issues.append(f"catalog.rules[{rule_index}.id_regex]: invalid regex: {exc}")
+
+    for profile_name, profile in cfg.profiles.items():
+        weight = profile.weights
+        total = weight.quality + weight.reliability + weight.latency + weight.cost
+        if abs(total - 1.0) > 1e-6:
+            issues.append(
+                f"profiles.{profile_name}.weights: weights must sum to 1.0 (got {total:.3f})"
+            )
+
+    duplicate_decision_models = sorted(
+        model_id for model_id in set(cfg.decision.chain) if cfg.decision.chain.count(model_id) > 1
+    )
+    if duplicate_decision_models:
+        issues.append(
+            "decision.chain: duplicate model IDs: " + ", ".join(duplicate_decision_models)
+        )
+
+    if cfg.routing.max_fallbacks < 0:
+        issues.append("routing.max_fallbacks: must be non-negative")
+    if cfg.health.circuit.failure_threshold < 1:
+        issues.append("health.circuit.failure_threshold: must be at least 1")
+    if cfg.health.circuit.open_for_s < 1:
+        issues.append("health.circuit.open_for_s: must be at least 1")
+    if cfg.routing.ttft_deadline_s <= 0:
+        issues.append("routing.ttft_deadline_s: must be positive")
+
+    for profile_name, priors in cfg.priors.items():
+        for pattern, prior in priors.items():
+            if prior < 0.0 or prior > 1.0:
+                issues.append(f"priors.{profile_name}.{pattern}: prior must be between 0 and 1")
+
+    return tuple(sorted(set(issues)))

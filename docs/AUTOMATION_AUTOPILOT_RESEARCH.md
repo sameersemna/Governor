@@ -100,8 +100,9 @@ promotion require explicit human ownership.
 
 10. **Secrets and configuration publication**
     - Secrets come from `.env`/environment values.
-    - There is no secret rotation or atomic last-known-good configuration publisher in the
-      repository.
+    - Secret rotation is still manual.
+    - Configuration publication now validates cross-field invariants and retains a
+      last-known-good state, while scheduler reload completion remains in P4-T13.
 
 ## Ranked implementation backlog
 

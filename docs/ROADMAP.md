@@ -106,7 +106,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   *Accept:* fake-upstream catalog tests prove new models are quarantined, removals are excluded,
   class/capability drift is detected, approved existing models remain routable, and reconcile
   status is visible through the admin API/UI.
-- [ ] **P4-T2 Configuration validation and publication** — validate profile requirements,
+- [x] **P4-T2 Configuration validation and publication** — validate profile requirements,
   regex cycles, fallback IDs, weights, thresholds and secret presence; publish atomically.
 - [ ] **P4-T3 Alert and notification rules** — add alert rules and bounded notification hooks
   for stale catalog, no candidates, fallback exhaustion, storage degradation, timeouts,
