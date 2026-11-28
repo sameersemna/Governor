@@ -258,6 +258,13 @@ class Secrets(BaseSettings):
     redis_url: str = "redis://latitude:6379/3"
     redis_prefix: str = "gov"
     alert_webhook_url: str = ""
+    upstream_api_key_ref: str = "env://GOVERNOR_UPSTREAM_API_KEY"
+    api_keys_ref: str = "env://GOVERNOR_API_KEYS"
+    database_url_ref: str = "env://GOVERNOR_DATABASE_URL"
+    database_url_sync_ref: str = "env://GOVERNOR_DATABASE_URL_SYNC"
+    redis_url_ref: str = "env://GOVERNOR_REDIS_URL"
+    redis_prefix_ref: str = "env://GOVERNOR_REDIS_PREFIX"
+    alert_webhook_url_ref: str = "env://GOVERNOR_ALERT_WEBHOOK_URL"
 
     def client_keys(self) -> set[str]:
         return {k.strip() for k in self.api_keys.split(",") if k.strip()}

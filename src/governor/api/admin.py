@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from collections import Counter
 from contextlib import suppress
@@ -31,6 +32,11 @@ from governor.router.experiments import (
     OutcomeSample,
     advance_canary_stage,
     rollback_recommended,
+)
+from governor.secret_lifecycle import (
+    secret_fingerprint,
+    secret_rotation_allowed,
+    validate_secret_reference,
 )
 
 router = APIRouter()
@@ -94,6 +100,17 @@ class QuotaImportRequest(BaseModel):
     source: str = Field(min_length=1)
 
 
+class SecretRotateRequest(BaseModel):
+    new_reference: str
+    approved: bool = False
+    approved_by: str = ""
+
+
+class SecretRevokeRequest(BaseModel):
+    approved: bool = False
+    approved_by: str = ""
+
+
 class MaintenanceControlRequest(BaseModel):
     enabled: bool
     reason: str = ""
@@ -147,6 +164,28 @@ def _authorized(request: Request) -> bool:
 def _guard(request: Request) -> None:
     if not _authorized(request):
         raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+async def _persist_secret_lifecycle(
+    state: Any,
+    *,
+    name: str,
+    approved_by: str | None = None,
+) -> None:
+    record = state.secret_lifecycle[name]
+    repository = getattr(state, "secret_lifecycle_repository", None)
+    if repository is not None:
+        await repository.upsert(
+            name=name,
+            reference=str(record["reference"]),
+            previous_reference=str(record["previous_reference"]),
+            status=str(record["status"]),
+            fingerprint=str(record["fingerprint"]),
+            test_status=str(record["test_status"]),
+            last_test_at=float(record["last_test_at"]),
+            approved_by=approved_by,
+            at=time.time(),
+        )
 
 
 async def _record_experiment_transition(
@@ -1437,6 +1476,228 @@ async def rollback_profile_controls(request: Request) -> dict[str, Any]:
     return dict(state.profile_control)
 
 
+@router.get("/governor/secrets/status")
+async def secret_lifecycle_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    return {
+        "count": len(state.secret_lifecycle),
+        "secrets": {
+            name: {
+                key: value for key, value in record.items() if key not in {"value", "secret", "raw"}
+            }
+            for name, record in state.secret_lifecycle.items()
+        },
+        "history": list(reversed(state.secret_lifecycle_history[-50:])),
+    }
+
+
+@router.post("/governor/secrets/{name}/test")
+async def test_secret_lifecycle(
+    request: Request,
+    name: str,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if name not in state.secret_lifecycle:
+        raise HTTPException(status_code=404, detail=f"Unknown secret: {name}")
+    record = state.secret_lifecycle[name]
+    reference = str(record["reference"])
+    issues = validate_secret_reference(reference)
+    if issues:
+        record["test_status"] = "invalid"
+        record["last_test_at"] = time.time()
+        await _persist_secret_lifecycle(state, name=name)
+        return {"name": name, "status": "invalid", "issues": list(issues)}
+
+    field_map = {
+        "upstream_api_key": "upstream_api_key",
+        "api_keys": "api_keys",
+        "database_url": "database_url",
+        "database_url_sync": "database_url_sync",
+        "redis_url": "redis_url",
+        "redis_prefix": "redis_prefix",
+        "alert_webhook_url": "alert_webhook_url",
+    }
+    field = field_map[name]
+    env_name = reference.removeprefix("env://")
+    value = os.environ.get(env_name)
+    if value is None:
+        value = str(getattr(state.secrets, field, "") or "")
+    credential_status = "configured" if value else "missing"
+    if name == "upstream_api_key" and value:
+        try:
+            await state.upstream.list_models()
+            credential_status = "verified"
+        except Exception:
+            credential_status = "test_failed"
+    record["status"] = credential_status
+    record["fingerprint"] = secret_fingerprint(value)
+    record["test_status"] = credential_status
+    record["last_test_at"] = time.time()
+    state.secret_lifecycle_history.append(
+        {
+            "action": "test",
+            "name": name,
+            "status": credential_status,
+            "at": time.time(),
+        }
+    )
+    await _persist_secret_lifecycle(state, name=name)
+    return {
+        "name": name,
+        "status": credential_status,
+        "reference": reference,
+        "fingerprint": record["fingerprint"],
+    }
+
+
+@router.post("/governor/secrets/{name}/rotate")
+async def rotate_secret_lifecycle(
+    request: Request,
+    name: str,
+    body: SecretRotateRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if name not in state.secret_lifecycle:
+        raise HTTPException(status_code=404, detail=f"Unknown secret: {name}")
+    if not secret_rotation_allowed(
+        new_reference=body.new_reference,
+        approved=body.approved,
+        approved_by=body.approved_by,
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Secret rotation requires approval and an env:// reference",
+        )
+    record = state.secret_lifecycle[name]
+    field_map = {
+        "upstream_api_key": "upstream_api_key",
+        "api_keys": "api_keys",
+        "database_url": "database_url",
+        "database_url_sync": "database_url_sync",
+        "redis_url": "redis_url",
+        "redis_prefix": "redis_prefix",
+        "alert_webhook_url": "alert_webhook_url",
+    }
+    field = field_map[name]
+    env_name = body.new_reference.removeprefix("env://")
+    new_value = os.environ.get(env_name)
+    if new_value is None:
+        new_value = str(getattr(state.secrets, field, "") or "")
+    previous_reference = str(record["reference"])
+    record["previous_reference"] = previous_reference
+    record["reference"] = body.new_reference
+    record["status"] = "configured" if new_value else "missing"
+    record["fingerprint"] = secret_fingerprint(new_value)
+    record["test_status"] = "untested"
+    setattr(state.secrets, field, new_value)
+    if name == "upstream_api_key":
+        state.upstream.set_api_key(new_value)
+    state.secret_lifecycle_history.append(
+        {
+            "action": "rotate",
+            "name": name,
+            "approved_by": body.approved_by,
+            "reference": body.new_reference,
+            "at": time.time(),
+        }
+    )
+    await _persist_secret_lifecycle(
+        state,
+        name=name,
+        approved_by=body.approved_by,
+    )
+    return {
+        "name": name,
+        "status": record["status"],
+        "reference": body.new_reference,
+        "fingerprint": record["fingerprint"],
+    }
+
+
+@router.post("/governor/secrets/{name}/revoke")
+async def revoke_secret_lifecycle(
+    request: Request,
+    name: str,
+    body: SecretRevokeRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if name not in state.secret_lifecycle:
+        raise HTTPException(status_code=404, detail=f"Unknown secret: {name}")
+    if not body.approved or not body.approved_by.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Secret revoke requires approval",
+        )
+    record = state.secret_lifecycle[name]
+    record["previous_reference"] = str(record["reference"])
+    record["status"] = "revoked"
+    record["fingerprint"] = ""
+    record["test_status"] = "revoked"
+    field_map = {
+        "upstream_api_key": "upstream_api_key",
+        "api_keys": "api_keys",
+        "database_url": "database_url",
+        "database_url_sync": "database_url_sync",
+        "redis_url": "redis_url",
+        "redis_prefix": "redis_prefix",
+        "alert_webhook_url": "alert_webhook_url",
+    }
+    setattr(state.secrets, field_map[name], "")
+    if name == "upstream_api_key":
+        state.upstream.set_api_key("")
+    state.secret_lifecycle_history.append(
+        {
+            "action": "revoke",
+            "name": name,
+            "approved_by": body.approved_by,
+            "at": time.time(),
+        }
+    )
+    await _persist_secret_lifecycle(
+        state,
+        name=name,
+        approved_by=body.approved_by,
+    )
+    return {"name": name, "status": "revoked"}
+
+
+@router.post("/governor/secrets/{name}/rollback")
+async def rollback_secret_lifecycle(
+    request: Request,
+    name: str,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if name not in state.secret_lifecycle:
+        raise HTTPException(status_code=404, detail=f"Unknown secret: {name}")
+    record = state.secret_lifecycle[name]
+    previous = str(record["previous_reference"])
+    if not previous:
+        raise HTTPException(status_code=400, detail="No previous secret reference")
+    record["reference"] = previous
+    record["previous_reference"] = ""
+    record["status"] = "rollback_pending_test"
+    record["test_status"] = "untested"
+    state.secret_lifecycle_history.append(
+        {
+            "action": "rollback",
+            "name": name,
+            "reference": previous,
+            "at": time.time(),
+        }
+    )
+    await _persist_secret_lifecycle(state, name=name)
+    return {
+        "name": name,
+        "status": record["status"],
+        "reference": previous,
+    }
+
+
 @router.post("/governor/evals/replay")
 async def start_replay(request: Request, body: ReplayRequest) -> dict[str, Any]:
     _guard(request)
@@ -2529,6 +2790,13 @@ canvas { width:100%!important;height:100%!important; }
       <div id="profile-control-status" class="kv-list"><div class="empty-state">Loading profile controls</div></div>
     </article>
     <article class="card" style="margin-bottom:14px">
+      <div class="card-head"><h2>Secret lifecycle</h2><span class="muted">references · fingerprints · credential tests</span></div>
+      <div class="toolbar">
+        <button class="icon-button" id="secret-test-upstream" type="button">Test upstream credential</button>
+      </div>
+      <div id="secret-lifecycle-status" class="kv-list"><div class="empty-state">Loading secret lifecycle</div></div>
+    </article>
+    <article class="card" style="margin-bottom:14px">
       <div class="card-head"><h2>Decision calibration</h2><span class="muted">labeled evidence only</span></div>
       <div id="calibration-status" class="kv-list"><div class="empty-state">No labeled evidence</div></div>
     </article>
@@ -3276,6 +3544,18 @@ async function refreshScores(){
     document.getElementById("score-status").innerHTML='<div class="empty-state">Score recalibration unavailable</div>';
   }
 }
+async function refreshSecrets(){
+  try{
+    const status=await getJson("/governor/secrets/status");
+    const rows=Object.entries(status.secrets||{}).map(([name,row])=>configRow(
+      escapeHtml(name),
+      `${escapeHtml(row.status||"unknown")} · ${escapeHtml(row.test_status||"untested")} · ${escapeHtml(row.fingerprint||"no fingerprint")}`
+    ));
+    document.getElementById("secret-lifecycle-status").innerHTML=rows.length?rows.join(""):'<div class="empty-state">No secret references</div>';
+  }catch(e){
+    document.getElementById("secret-lifecycle-status").innerHTML='<div class="empty-state">Secret lifecycle unavailable</div>';
+  }
+}
 async function refreshProfileControls(){
   try{
     const status=await getJson("/governor/control/status");
@@ -3320,9 +3600,10 @@ async function refreshExperiments(){
 }
 async function setExperiment(path,body){
   const response=await fetch(path,{method:"POST",headers:body?{"Content-Type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined});
-  if(!response.ok){await refreshExperiments();await refreshProfileControls();return;}
+  if(!response.ok){await refreshExperiments();await refreshProfileControls();await refreshSecrets();return;}
   await refreshExperiments();
   await refreshProfileControls();
+  await refreshSecrets();
 }
 let replayLatestRunId="";
 async function refreshReplay(){
@@ -3453,7 +3734,7 @@ function activateTab(tab){
   if(tab==="routes")renderRoutes();
   if(tab==="requests")renderRequests();
   if(tab==="metrics")renderMetrics();
-  if(tab==="decisions"){renderDecisions();refreshReplay();refreshExperiments();refreshProfileControls();refreshCalibration();refreshScores();refreshCost();}
+  if(tab==="decisions"){renderDecisions();refreshReplay();refreshExperiments();refreshProfileControls();refreshSecrets();refreshCalibration();refreshScores();refreshCost();}
   if(tab==="chat"){
     document.getElementById("chat-profile-value").textContent=chatProfile;
     if(!chatModelsLoaded)loadChatModels();
@@ -3500,7 +3781,7 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape")closeDrawers
 document.getElementById("refresh-routes").addEventListener("click",renderRoutes);
 document.getElementById("refresh-config").addEventListener("click",renderConfig);
 document.getElementById("refresh-metrics").addEventListener("click",renderMetrics);
-document.getElementById("refresh-decisions").addEventListener("click",()=>{renderDecisions();refreshReplay();refreshExperiments();refreshProfileControls();refreshCalibration();refreshScores();refreshCost();});
+document.getElementById("refresh-decisions").addEventListener("click",()=>{renderDecisions();refreshReplay();refreshExperiments();refreshProfileControls();refreshSecrets();refreshCalibration();refreshScores();refreshCost();});
 document.getElementById("replay-run").addEventListener("click",runReplay);
 document.getElementById("replay-cancel").addEventListener("click",cancelReplay);
 document.getElementById("experiment-shadow").addEventListener("click",()=>setExperiment("/governor/experiments/shadow"));
@@ -3513,6 +3794,7 @@ document.getElementById("control-kill").addEventListener("click",()=>setExperime
 document.getElementById("control-disable-coder").addEventListener("click",()=>setExperiment("/governor/profiles/coder/disable",{reason:"operations-ui"}));
 document.getElementById("control-enable-coder").addEventListener("click",()=>setExperiment("/governor/profiles/coder/enable"));
 document.getElementById("control-rollback").addEventListener("click",()=>setExperiment("/governor/control/rollback"));
+document.getElementById("secret-test-upstream").addEventListener("click",()=>setExperiment("/governor/secrets/upstream_api_key/test"));
 document.getElementById("decision-trace-table").addEventListener("click",event=>{
   const routeButton=event.target.closest("[data-route]");
   if(routeButton)openRouteDetail(routeButton.dataset.route);

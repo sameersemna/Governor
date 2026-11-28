@@ -83,6 +83,11 @@ including a `details` list of why (e.g. `vision: 0 healthy of 49`).
 | POST | `/governor/profiles/{profile}/disable` | Disable one public profile within policy bounds |
 | POST | `/governor/profiles/{profile}/enable` | Re-enable one public profile |
 | POST | `/governor/control/rollback` | Restore last-known-good configuration and profile controls |
+| GET | `/governor/secrets/status` | Secret reference, fingerprint, test and lifecycle status (never raw values) |
+| POST | `/governor/secrets/{name}/test` | Test a configured credential safely |
+| POST | `/governor/secrets/{name}/rotate` | Approved env-reference rotation |
+| POST | `/governor/secrets/{name}/revoke` | Approved secret revocation |
+| POST | `/governor/secrets/{name}/rollback` | Restore the previous approved secret reference |
 | POST | `/governor/experiments/rollback` | Roll back routing experiments to task scores |
 | GET | `/governor/upstream` | Upstream status, catalog size/time, class counts |
 | GET | `/governor/ui` | Live operations dashboard: overview, model inventory/detail, routes, requests, Prometheus metrics, Chat testing, and settings |

@@ -245,3 +245,17 @@ class PaidSpendCapRow(Base):
     approved: Mapped[bool] = mapped_column(Boolean, nullable=False)
     approved_by: Mapped[str] = mapped_column(Text, nullable=False)
     at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
+class SecretLifecycleRow(Base):
+    __tablename__ = "secret_lifecycle"
+
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    reference: Mapped[str] = mapped_column(Text, nullable=False)
+    previous_reference: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    fingerprint: Mapped[str] = mapped_column(Text, nullable=False)
+    test_status: Mapped[str] = mapped_column(Text, nullable=False)
+    last_test_at: Mapped[float] = mapped_column(Float, nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(Text, nullable=True)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)

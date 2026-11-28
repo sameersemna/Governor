@@ -95,6 +95,46 @@ async def test_admin_price_quota_and_spend_metadata_is_visible_and_bounded(
     assert spend_status.json()["cap"]["approved"] is True
 
 
+async def test_admin_secret_lifecycle_never_exposes_values(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="super-secret-value"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        status = await client.get("/governor/secrets/status")
+        rotated = await client.post(
+            "/governor/secrets/upstream_api_key/rotate",
+            json={
+                "new_reference": "env://GOVERNOR_UPSTREAM_API_KEY",
+                "approved": True,
+                "approved_by": "test-operator",
+            },
+        )
+        revoked = await client.post(
+            "/governor/secrets/upstream_api_key/revoke",
+            json={
+                "approved": True,
+                "approved_by": "test-operator",
+            },
+        )
+
+    assert status.status_code == 200
+    assert "upstream_api_key" in status.json()["secrets"]
+    assert "super-secret-value" not in status.text
+    assert rotated.status_code == 200
+    assert revoked.status_code == 200
+
+
 async def test_admin_score_status_reports_sample_confidence_and_versions(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,

@@ -21,6 +21,7 @@ from governor.db.models import (
     ProbeResult,
     RequestLog,
     ScoreSnapshot,
+    SecretLifecycleRow,
     Upstream,
 )
 from governor.db.models import (
@@ -369,6 +370,70 @@ class EvalRepository:
                         score=float(row.score),
                         at=row.at.timestamp(),
                     )
+                    for row in rows
+                ]
+        except Exception:
+            return []
+
+
+class SecretLifecycleRepository:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def upsert(
+        self,
+        *,
+        name: str,
+        reference: str,
+        previous_reference: str,
+        status: str,
+        fingerprint: str,
+        test_status: str,
+        last_test_at: float,
+        approved_by: str | None,
+        at: float,
+    ) -> None:
+        try:
+            async with self._session_factory() as session:
+                await session.merge(
+                    SecretLifecycleRow(
+                        name=name,
+                        reference=reference,
+                        previous_reference=previous_reference,
+                        status=status,
+                        fingerprint=fingerprint,
+                        test_status=test_status,
+                        last_test_at=last_test_at,
+                        approved_by=approved_by,
+                        at=datetime.fromtimestamp(at, UTC),
+                    )
+                )
+                await session.commit()
+        except Exception:
+            return
+
+    async def list_recent(self, limit: int = 10000) -> list[dict[str, object]]:
+        try:
+            async with self._session_factory() as session:
+                rows = (
+                    await session.execute(
+                        select(SecretLifecycleRow)
+                        .order_by(desc(SecretLifecycleRow.at))
+                        .limit(limit)
+                    )
+                ).scalars()
+                return [
+                    {
+                        "name": row.name,
+                        "reference": row.reference,
+                        "previous_reference": row.previous_reference,
+                        "status": row.status,
+                        "fingerprint": row.fingerprint,
+                        "test_status": row.test_status,
+                        "last_test_at": float(row.last_test_at),
+                        "approved_by": row.approved_by,
+                        "at": row.at.timestamp(),
+                    }
                     for row in rows
                 ]
         except Exception:

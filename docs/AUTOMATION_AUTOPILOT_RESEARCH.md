@@ -201,6 +201,8 @@ promotion require explicit human ownership.
     - Resolve secret references from approved providers.
     - Test credentials before publication.
     - Rotate and revoke safely, with a dry-run and rollback plan.
+    - Implemented env:// reference validation, non-reversible fingerprints, approved
+      rotate/revoke/rollback, upstream credential tests and reference-only audit state.
 
 15. **Realtime UI controls**
     - Replace 30-second polling with SSE/WebSocket updates for health, routes, experiments

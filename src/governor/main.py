@@ -31,6 +31,7 @@ from governor.db.repositories import (
     RouteOutcomeRepository,
     RouteTraceRepository,
     ScoreSnapshotRepository,
+    SecretLifecycleRepository,
     ShadowEvidenceRepository,
 )
 from governor.health import HealthStore, RedisHealthAdapter
@@ -39,6 +40,7 @@ from governor.retention import RetentionPurgeSummary, RetentionRepository
 from governor.router.decision import RedisDecisionAdapter, SystemOneDecisionClient
 from governor.router.scoring import ScoreBreakdown
 from governor.router.select import RedisPinStore
+from governor.secret_lifecycle import secret_fingerprint
 from governor.telemetry import (
     RedisClientRetryTracker,
     RequestLeg,
@@ -87,6 +89,36 @@ class AppState:
         self.upstream = upstream
         self.secrets = secrets
         self.upstream_transport = upstream_transport
+        secret_values = {
+            "upstream_api_key": secrets.upstream_api_key,
+            "api_keys": secrets.api_keys,
+            "database_url": secrets.database_url,
+            "database_url_sync": secrets.database_url_sync,
+            "redis_url": secrets.redis_url,
+            "redis_prefix": secrets.redis_prefix,
+            "alert_webhook_url": secrets.alert_webhook_url,
+        }
+        secret_refs = {
+            "upstream_api_key": secrets.upstream_api_key_ref,
+            "api_keys": secrets.api_keys_ref,
+            "database_url": secrets.database_url_ref,
+            "database_url_sync": secrets.database_url_sync_ref,
+            "redis_url": secrets.redis_url_ref,
+            "redis_prefix": secrets.redis_prefix_ref,
+            "alert_webhook_url": secrets.alert_webhook_url_ref,
+        }
+        self.secret_lifecycle: dict[str, dict[str, Any]] = {
+            name: {
+                "reference": secret_refs[name],
+                "previous_reference": "",
+                "status": "configured" if secret_values[name] else "missing",
+                "fingerprint": secret_fingerprint(secret_values[name]),
+                "last_test_at": 0.0,
+                "test_status": "untested",
+            }
+            for name in secret_values
+        }
+        self.secret_lifecycle_history: list[dict[str, Any]] = []
         self.catalog: list[UpstreamModel] = []
         self.catalog_loaded_at: float = 0.0
         self.excluded_models: set[str] = set()
@@ -237,6 +269,11 @@ class AppState:
         )
         self.cost_metadata_repository = (
             CostMetadataRepository(self.database_engine)
+            if self.database_engine is not None
+            else None
+        )
+        self.secret_lifecycle_repository = (
+            SecretLifecycleRepository(self.database_engine)
             if self.database_engine is not None
             else None
         )
@@ -514,6 +551,27 @@ def create_app(
             except Exception as exc:
                 structlog.get_logger("governor.db").warning(
                     "cost_metadata_startup_load.degraded",
+                    error_type=type(exc).__name__,
+                )
+        secret_repository = getattr(state, "secret_lifecycle_repository", None)
+        if secret_repository is not None:
+            try:
+                for row in await secret_repository.list_recent(limit=10000):
+                    name = str(row["name"])
+                    if name in state.secret_lifecycle:
+                        state.secret_lifecycle[name].update(
+                            {
+                                "reference": row["reference"],
+                                "previous_reference": row["previous_reference"],
+                                "status": row["status"],
+                                "fingerprint": row["fingerprint"],
+                                "test_status": row["test_status"],
+                                "last_test_at": row["last_test_at"],
+                            }
+                        )
+            except Exception as exc:
+                structlog.get_logger("governor.db").warning(
+                    "secret_lifecycle_startup_load.degraded",
                     error_type=type(exc).__name__,
                 )
         await state.telemetry.start()

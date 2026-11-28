@@ -33,6 +33,12 @@ class UpstreamClient:
     async def aclose(self) -> None:
         await self._http.aclose()
 
+    def set_api_key(self, api_key: str) -> None:
+        if api_key:
+            self._http.headers["authorization"] = f"Bearer {api_key}"
+        else:
+            self._http.headers.pop("authorization", None)
+
     async def list_models(self) -> list[UpstreamModel]:
         r = await self._http.get("models")
         r.raise_for_status()
