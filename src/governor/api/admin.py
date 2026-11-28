@@ -7,6 +7,7 @@ import asyncio
 import time
 from collections import Counter
 from contextlib import suppress
+from datetime import UTC, datetime
 from typing import Any
 
 import yaml
@@ -21,6 +22,7 @@ from governor.config import GovernorConfig, validate_governor_config
 from governor.db.repositories import CatalogRepository
 from governor.health import HealthState, ModelHealth
 from governor.probes import run_liveness_probe
+from governor.retention import retention_cutoffs
 from governor.router.calibration import calibration_summary
 from governor.router.experiments import OutcomeSample, rollback_recommended
 
@@ -972,6 +974,63 @@ async def publish_config(request: Request, body: ConfigPublishRequest) -> dict[s
     }
 
 
+@router.get("/governor/storage/status")
+async def storage_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    cutoffs = retention_cutoffs(state.cfg.storage, datetime.now(UTC))
+    return {
+        "retention": {
+            "request_log_retention_days": state.cfg.storage.request_log_retention_days,
+            "route_trace_retention_days": state.cfg.storage.route_trace_retention_days,
+            "probe_retention_days": state.cfg.storage.probe_retention_days,
+            "health_event_retention_days": state.cfg.storage.health_event_retention_days,
+            "score_snapshot_retention_days": state.cfg.storage.score_snapshot_retention_days,
+            "route_outcome_retention_days": state.cfg.storage.route_outcome_retention_days,
+            "eval_retention_days": state.cfg.storage.eval_retention_days,
+            "purge_interval_s": state.cfg.storage.purge_interval_s,
+        },
+        "cutoffs": {
+            "request_logs": cutoffs.request_log_at.isoformat(),
+            "route_traces": cutoffs.route_trace_at.isoformat(),
+            "probes": cutoffs.probe_at.isoformat(),
+            "health_events": cutoffs.health_event_at.isoformat(),
+            "score_snapshots": cutoffs.score_snapshot_at.isoformat(),
+            "route_outcomes": cutoffs.route_outcome_at.isoformat(),
+            "evals": cutoffs.eval_at.isoformat(),
+        },
+        "last_purge_at": state.last_retention_purge or None,
+        "last_summary": (
+            state.last_retention_summary.__dict__
+            if state.last_retention_summary is not None
+            else None
+        ),
+    }
+
+
+@router.post("/governor/storage/purge")
+async def purge_storage(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    repository = getattr(state, "retention_repository", None)
+    if repository is None:
+        raise HTTPException(status_code=503, detail="Retention repository unavailable")
+    cutoffs = retention_cutoffs(state.cfg.storage, datetime.now(UTC))
+    summary = await repository.purge(cutoffs)
+    state.last_retention_purge = time.time()
+    state.last_retention_summary = summary
+    return {
+        "request_logs": summary.request_logs,
+        "route_traces": summary.route_traces,
+        "probe_results": summary.probe_results,
+        "health_events": summary.health_events,
+        "score_snapshots": summary.score_snapshots,
+        "route_outcomes": summary.route_outcomes,
+        "eval_results": summary.eval_results,
+        "eval_runs": summary.eval_runs,
+    }
+
+
 @router.get("/governor/config")
 async def safe_config(request: Request) -> dict[str, Any]:
     _guard(request)
@@ -1679,6 +1738,10 @@ canvas { width:100%!important;height:100%!important; }
       <button class="icon-button" id="refresh-config" type="button">Refresh</button>
     </div>
     <div class="config-grid" id="config-grid"><article class="card empty-state">Loading configuration...</article></div>
+    <article class="card" id="storage-retention-status" style="margin-top:14px">
+      <div class="card-head"><h2>Storage retention</h2><span class="muted" id="storage-retention-updated">Loading...</span></div>
+      <div class="kv-list" id="storage-retention-summary"><div class="empty-state">Loading retention status...</div></div>
+    </article>
   </section>
 </main>
 <aside class="detail-drawer" id="detail-drawer" role="dialog" aria-modal="true" aria-label="Model details" aria-hidden="true" inert>
@@ -2039,7 +2102,10 @@ function applyRequestFilters(){
 }
 async function renderConfig(){
   try{
-    const cfg=await getJson("/governor/config");
+    const [cfg,storage]=await Promise.all([
+      getJson("/governor/config"),
+      getJson("/governor/storage/status")
+    ]);
     const profileCards=Object.entries(cfg.profiles||{}).map(([name,p])=>`<div class="profile-card"><strong>${escapeHtml(name)}</strong><span>${escapeHtml(p.pattern)} · paid ${p.allow_paid?"on":"off"} · tools ${p.requires?.tools?"on":"off"} · vision ${p.requires?.vision?"on":"off"}</span></div>`).join("");
     document.getElementById("config-grid").innerHTML=`
       <article class="card config-card"><h3>Server</h3><div class="kv-list">${configRow("Host",cfg.server.host)}${configRow("Port",cfg.server.port)}${configRow("Rewrite model",cfg.server.rewrite_model_field?"enabled":"disabled")}</div></article>
@@ -2048,6 +2114,15 @@ async function renderConfig(){
       <article class="card config-card"><h3>Health</h3><div class="kv-list">${configRow("Liveness interval",cfg.health.liveness_interval_s+"s")}${configRow("Active set",cfg.health.active_set_size)}${configRow("Full sweep",cfg.health.full_sweep_interval_s+"s")}${configRow("Sweep concurrency",cfg.health.sweep_concurrency)}</div></article>
       <article class="card config-card"><h3>Decision</h3><div class="kv-list">${configRow("Enabled",cfg.decision.enabled?"yes":"no")}${configRow("Timeout",cfg.decision.timeout_ms+"ms")}${configRow("Cache TTL",cfg.decision.cache_ttl_s+"s")}${configRow("Confidence",cfg.decision.confidence_threshold)}</div></article>
       <article class="card config-card"><h3>Profiles</h3><div class="profile-grid">${profileCards||'<span class="muted">None configured</span>'}</div></article>`;
+    document.getElementById("storage-retention-updated").textContent=storage.last_purge_at?"Last purge "+new Date(storage.last_purge_at*1000).toLocaleTimeString(): "Scheduled";
+    document.getElementById("storage-retention-summary").innerHTML=[
+      configRow("Request logs",storage.retention.request_log_retention_days+"d"),
+      configRow("Route traces",storage.retention.route_trace_retention_days+"d"),
+      configRow("Probes",storage.retention.probe_retention_days+"d"),
+      configRow("Snapshots",storage.retention.score_snapshot_retention_days+"d"),
+      configRow("Eval records",storage.retention.eval_retention_days+"d"),
+      configRow("Purge interval",storage.retention.purge_interval_s+"s")
+    ].join("");
   }catch(e){
     document.getElementById("config-grid").innerHTML='<article class="card empty-state">Configuration unavailable</article>';
   }

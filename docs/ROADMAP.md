@@ -111,7 +111,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
 - [x] **P4-T3 Alert and notification rules** — add alert rules and bounded notification hooks
   for stale catalog, no candidates, fallback exhaustion, storage degradation, timeouts,
   midstream interruption and sweep failure.
-- [ ] **P4-T4 Retention and purge** — scheduled, auditable purge of request logs, traces,
+- [x] **P4-T4 Retention and purge** — scheduled, auditable purge of request logs, traces,
   probes, score snapshots, replay runs and shadow/audit data with legal holds.
 - [ ] **P4-T5 Scheduled live smoke** — scheduled post-deploy and periodic live checks for
   health, profiles, stream, tools, vision, text2image and systemone with spend guards.

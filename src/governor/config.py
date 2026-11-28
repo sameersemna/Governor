@@ -154,6 +154,13 @@ class EvalsConfig(BaseModel):
 
 class StorageConfig(BaseModel):
     request_log_retention_days: int = Field(default=30, ge=1)
+    route_trace_retention_days: int = Field(default=30, ge=1)
+    probe_retention_days: int = Field(default=90, ge=1)
+    health_event_retention_days: int = Field(default=30, ge=1)
+    score_snapshot_retention_days: int = Field(default=365, ge=1)
+    route_outcome_retention_days: int = Field(default=365, ge=1)
+    eval_retention_days: int = Field(default=365, ge=1)
+    purge_interval_s: int = Field(default=86400, ge=60)
 
 
 class AlertConfig(BaseModel):

@@ -86,8 +86,8 @@ promotion require explicit human ownership.
 
 7. **Retention and purge**
    - `storage.request_log_retention_days` is configured.
-   - No scheduled purge implementation was found for request logs, route traces, probes or
-     score snapshots.
+   - Separate retention cutoffs and a scheduled PostgreSQL purge now cover request logs, route
+     traces, probes, health events, score snapshots, route outcomes and eval records.
 
 8. **Alerts and incident automation**
    - Prometheus metrics exist, but no alert rules or notification automation are present.

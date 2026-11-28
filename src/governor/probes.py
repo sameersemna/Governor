@@ -34,6 +34,7 @@ from governor.alerts import evaluate_governor_alerts, send_alert_webhook
 from governor.config import HealthConfig
 from governor.errors import FailureClass, classify_status, retry_after_s
 from governor.health import HealthState, HealthStore, on_failure, on_success
+from governor.retention import retention_cutoffs
 from governor.router.scoring import (
     TASK_TYPES,
     EvalOutcome,
@@ -414,6 +415,14 @@ class GovernorScheduler:
         self.scheduler.add_job(
             safe_job,
             "interval",
+            seconds=self.cfg.storage.purge_interval_s,
+            id="retention-purge",
+            replace_existing=True,
+            args=("storage.purge", self._purge_retention),
+        )
+        self.scheduler.add_job(
+            safe_job,
+            "interval",
             seconds=86400,
             id="eval-nightly",
             replace_existing=True,
@@ -648,6 +657,33 @@ class GovernorScheduler:
         )
         if sent:
             self.state.alerts_last_notified = now
+
+    async def _purge_retention(self) -> None:
+        repository = getattr(self.state, "retention_repository", None)
+        if repository is None:
+            return
+        now = datetime.now(UTC)
+        cutoffs = retention_cutoffs(self.cfg.storage, now)
+        try:
+            summary = await repository.purge(cutoffs)
+            self.state.last_retention_purge = now.timestamp()
+            self.state.last_retention_summary = summary
+            log.info(
+                "retention.purge.completed",
+                request_logs=summary.request_logs,
+                route_traces=summary.route_traces,
+                probe_results=summary.probe_results,
+                health_events=summary.health_events,
+                score_snapshots=summary.score_snapshots,
+                route_outcomes=summary.route_outcomes,
+                eval_results=summary.eval_results,
+                eval_runs=summary.eval_runs,
+            )
+        except Exception as exc:
+            log.warning(
+                "retention.purge.degraded",
+                error_type=type(exc).__name__,
+            )
 
     async def _nightly_evals(self) -> None:
         import asyncio

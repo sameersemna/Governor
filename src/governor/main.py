@@ -32,6 +32,7 @@ from governor.db.repositories import (
 )
 from governor.health import HealthStore, RedisHealthAdapter
 from governor.probes import GovernorScheduler
+from governor.retention import RetentionPurgeSummary, RetentionRepository
 from governor.router.decision import RedisDecisionAdapter, SystemOneDecisionClient
 from governor.router.scoring import ScoreBreakdown
 from governor.router.select import RedisPinStore
@@ -64,6 +65,8 @@ class AppState:
         self.config_version = 0
         self.config_published_at = 0.0
         self.alerts_last_notified = 0.0
+        self.last_retention_purge = 0.0
+        self.last_retention_summary: RetentionPurgeSummary | None = None
         self.upstream = upstream
         self.secrets = secrets
         self.upstream_transport = upstream_transport
@@ -132,6 +135,9 @@ class AppState:
             ScoreSnapshotRepository(self.database_engine)
             if self.database_engine is not None
             else None
+        )
+        self.retention_repository = (
+            RetentionRepository(self.database_engine) if self.database_engine is not None else None
         )
         self.request_log_repository = (
             RequestLogRepository(self.database_engine) if self.database_engine is not None else None
