@@ -23,6 +23,7 @@ from governor.config import GovernorConfig, Secrets, load_config
 from governor.db import create_database_engine
 from governor.db.repositories import (
     CatalogRepository,
+    CostMetadataRepository,
     EvalRepository,
     ExperimentTransitionRepository,
     ProbeRepository,
@@ -157,6 +158,34 @@ class AppState:
         self.score_recompute_at: float = 0.0
         self.scoring_prior_version: str = cfg.scoring.prior_version
         self.scoring_policy_version: str = cfg.scoring.policy_version
+        self.model_prices: dict[str, dict[str, Any]] = {}
+        for model_id, price in cfg.scoring.verified_model_prices.items():
+            input_usd = price.get("input_usd_per_million")
+            output_usd = price.get("output_usd_per_million")
+            if (
+                isinstance(input_usd, float)
+                and isinstance(output_usd, float)
+                and input_usd >= 0
+                and output_usd >= 0
+            ):
+                self.model_prices[model_id] = {
+                    "model_id": model_id,
+                    "input_usd_per_million": input_usd,
+                    "output_usd_per_million": output_usd,
+                    "source": "config",
+                    "verified_at": time.time(),
+                }
+        self.account_quotas: dict[str, dict[str, Any]] = {}
+        self.paid_spend_cap: dict[str, Any] = {
+            "daily_usd": cfg.cost.daily_paid_spend_usd,
+            "approved": cfg.cost.paid_spend_human_approved,
+            "approved_by": cfg.cost.paid_spend_approved_by,
+        }
+        self.paid_spend_usage: dict[str, Any] = {
+            "day": time.strftime("%Y-%m-%d", time.gmtime()),
+            "usd": 0.0,
+        }
+        self.paid_spend_usage_tasks: dict[str, asyncio.Task[None]] = {}
         self.snapshot_repository = (
             ScoreSnapshotRepository(self.database_engine)
             if self.database_engine is not None
@@ -189,6 +218,11 @@ class AppState:
         )
         self.experiment_transition_repository = (
             ExperimentTransitionRepository(self.database_engine)
+            if self.database_engine is not None
+            else None
+        )
+        self.cost_metadata_repository = (
+            CostMetadataRepository(self.database_engine)
             if self.database_engine is not None
             else None
         )
@@ -445,6 +479,27 @@ def create_app(
             except Exception as exc:
                 structlog.get_logger("governor.db").warning(
                     "experiment_transition_startup_load.degraded",
+                    error_type=type(exc).__name__,
+                )
+        cost_repository = getattr(state, "cost_metadata_repository", None)
+        if cost_repository is not None:
+            try:
+                for row in await cost_repository.list_prices():
+                    model_id = str(row["model_id"])
+                    state.model_prices[model_id] = dict(row)
+                for row in await cost_repository.list_quotas():
+                    provider = str(row["provider"])
+                    state.account_quotas[provider] = dict(row)
+                cap = await cost_repository.get_spend_cap()
+                if cap is not None:
+                    state.paid_spend_cap = dict(cap)
+                today = time.strftime("%Y-%m-%d", time.gmtime())
+                usage = await cost_repository.get_usage(today)
+                if usage is not None:
+                    state.paid_spend_usage = dict(usage)
+            except Exception as exc:
+                structlog.get_logger("governor.db").warning(
+                    "cost_metadata_startup_load.degraded",
                     error_type=type(exc).__name__,
                 )
         await state.telemetry.start()

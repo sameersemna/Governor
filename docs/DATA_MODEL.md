@@ -15,6 +15,8 @@ Reference DDL: `migrations/0001_init.sql` (becomes Alembic revision 0001 in P1-T
 | `route_outcomes` | one explicit labeled outcome per route (`basis`, `label_source`, `privacy`, timestamp) | admin outcome endpoint | calibration, replay, forensics |
 | `shadow_evidence` | one bounded side-effect-free candidate observation per route | shadow runner | compare live/candidate status and latency, forensics |
 | `experiment_transitions` | canary/shadow/rollback approval and stage transitions | experiment controllers | audit promotion and rollback decisions |
+| `model_prices` / `account_quotas` | verified USD rates and account remaining/limit/reset metadata | cost imports/admin | cost ranking, paid-spend and quota status |
+| `paid_spend_usage` / `paid_spend_caps` | daily estimated paid-spend usage and human-approved cap | spend gate/admin | block paid routes outside approved budget |
 | `eval_runs` / `eval_results` | nightly | eval runner | scoring (quality) |
 | `score_snapshots` | every 15 min per profile × task_type × model (`sample_count`, `confidence`, prior/policy version) | scorer | dashboard, "why X?" |
 

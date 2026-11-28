@@ -221,6 +221,39 @@ async def test_chat_completion_shadow_route_keeps_static_routing(
         assert route.json()["decision"]["mode"] == "shadow"
 
 
+async def test_chat_completion_paid_force_is_blocked_without_verified_spend(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    paid_model = "cl/google/gemini-4-neon"
+    fake_upstream.script(paid_model, Behaviour.ok("paid answer"))
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "coder-high",
+                "messages": [{"role": "user", "content": "Produce a plan"}],
+                "stream": False,
+            },
+            headers={"x-governor-model": paid_model},
+        )
+
+    assert response.status_code == 402
+    assert response.json()["error"]["code"] == "paid_spend_cap"
+    assert fake_upstream.calls_for(paid_model) == []
+
+
 async def test_chat_completion_shadow_candidate_persists_hashed_evidence(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,
@@ -740,10 +773,20 @@ async def test_text2image_profile_routes_image_output_model(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,
 ) -> None:
-    model_id = "cl/google/gemini-3.1-flash-image"
+    model_id = "cl/google/gemini-3-pro-image-preview"
     fake_upstream.script(model_id, Behaviour.ok("![Generated](data:image/png;base64,AAAA)"))
+    approved = cfg.model_copy(deep=True)
+    approved.cost.daily_paid_spend_usd = 1.0
+    approved.cost.paid_spend_human_approved = True
+    approved.cost.paid_spend_approved_by = "test-operator"
+    approved.scoring.verified_model_prices = {
+        model_id: {
+            "input_usd_per_million": 1.0,
+            "output_usd_per_million": 1.0,
+        }
+    }
     app = create_app(
-        cfg,
+        approved,
         Secrets(upstream_api_key="x"),
         upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
     )

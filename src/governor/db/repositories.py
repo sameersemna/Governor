@@ -11,9 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from governor.catalog import UpstreamModel
 from governor.db.models import (
+    AccountQuotaRow,
     EvalResult,
     EvalRun,
     Model,
+    ModelPriceRow,
+    PaidSpendCapRow,
+    PaidSpendUsageRow,
     ProbeResult,
     RequestLog,
     ScoreSnapshot,
@@ -369,6 +373,151 @@ class EvalRepository:
                 ]
         except Exception:
             return []
+
+
+class CostMetadataRepository:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def write_price(
+        self,
+        *,
+        model_id: str,
+        input_usd_per_million: float,
+        output_usd_per_million: float,
+        source: str,
+        verified_at: float,
+    ) -> None:
+        try:
+            async with self._session_factory() as session:
+                await session.merge(
+                    ModelPriceRow(
+                        model_id=model_id,
+                        input_usd_per_million=input_usd_per_million,
+                        output_usd_per_million=output_usd_per_million,
+                        source=source,
+                        verified_at=datetime.fromtimestamp(verified_at, UTC),
+                    )
+                )
+                await session.commit()
+        except Exception:
+            return
+
+    async def list_prices(self) -> list[dict[str, object]]:
+        try:
+            async with self._session_factory() as session:
+                rows = (await session.execute(select(ModelPriceRow))).scalars()
+                return [
+                    {
+                        "model_id": row.model_id,
+                        "input_usd_per_million": float(row.input_usd_per_million),
+                        "output_usd_per_million": float(row.output_usd_per_million),
+                        "source": row.source,
+                        "verified_at": row.verified_at.timestamp(),
+                    }
+                    for row in rows
+                ]
+        except Exception:
+            return []
+
+    async def write_quota(
+        self,
+        *,
+        provider: str,
+        remaining: float,
+        limit: float,
+        reset_at: float,
+        source: str,
+        verified_at: float,
+    ) -> None:
+        try:
+            async with self._session_factory() as session:
+                await session.merge(
+                    AccountQuotaRow(
+                        provider=provider,
+                        remaining=remaining,
+                        limit=limit,
+                        reset_at=reset_at,
+                        source=source,
+                        verified_at=datetime.fromtimestamp(verified_at, UTC),
+                    )
+                )
+                await session.commit()
+        except Exception:
+            return
+
+    async def list_quotas(self) -> list[dict[str, object]]:
+        try:
+            async with self._session_factory() as session:
+                rows = (await session.execute(select(AccountQuotaRow))).scalars()
+                return [
+                    {
+                        "provider": row.provider,
+                        "remaining": float(row.remaining),
+                        "limit": float(row.limit),
+                        "reset_at": float(row.reset_at),
+                        "source": row.source,
+                        "verified_at": row.verified_at.timestamp(),
+                    }
+                    for row in rows
+                ]
+        except Exception:
+            return []
+
+    async def write_spend_cap(
+        self,
+        *,
+        daily_usd: float,
+        approved: bool,
+        approved_by: str,
+        at: float,
+    ) -> None:
+        try:
+            async with self._session_factory() as session:
+                await session.merge(
+                    PaidSpendCapRow(
+                        id=1,
+                        daily_usd=daily_usd,
+                        approved=approved,
+                        approved_by=approved_by,
+                        at=datetime.fromtimestamp(at, UTC),
+                    )
+                )
+                await session.commit()
+        except Exception:
+            return
+
+    async def get_spend_cap(self) -> dict[str, object] | None:
+        try:
+            async with self._session_factory() as session:
+                row = await session.get(PaidSpendCapRow, 1)
+                if row is None:
+                    return None
+                return {
+                    "daily_usd": float(row.daily_usd),
+                    "approved": bool(row.approved),
+                    "approved_by": row.approved_by,
+                }
+        except Exception:
+            return None
+
+    async def write_usage(self, *, day: str, usd: float) -> None:
+        try:
+            async with self._session_factory() as session:
+                await session.merge(PaidSpendUsageRow(day=day, usd=usd))
+                await session.commit()
+        except Exception:
+            return
+
+    async def get_usage(self, day: str) -> dict[str, object] | None:
+        try:
+            async with self._session_factory() as session:
+                row = await session.get(PaidSpendUsageRow, day)
+                if row is None:
+                    return None
+                return {"day": row.day, "usd": float(row.usd)}
+        except Exception:
+            return None
 
 
 class ExperimentTransitionRepository:

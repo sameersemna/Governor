@@ -299,3 +299,11 @@ scoring:
   verified_model_prices: {}
   unknown_paid_cost_score: 0.3
   verified_cost_reference_usd_per_million: 40
+
+cost:
+  price_metadata_max_age_s: 86400
+  quota_metadata_max_age_s: 300
+  daily_paid_spend_usd: 0.0
+  paid_spend_human_approved: false
+  paid_spend_approved_by: ""
+  estimated_output_tokens: 512

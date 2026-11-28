@@ -187,6 +187,8 @@ promotion require explicit human ownership.
     - Track metadata age and unknown values.
     - Pre-reserve budget for probes, shadow and replay.
     - Human approval remains required for paid spending limits and contract overrides.
+    - Implemented with verified imports/status, durable metadata, account-quota age,
+      daily estimated spend usage and human-approved paid-spend caps.
 
 13. **Self-healing profile controls**
     - Maintenance mode, kill switches and profile-level disablement can be automatic inside

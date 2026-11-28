@@ -93,6 +93,8 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert '"/governor/calibration"' in html
     assert 'id="score-status"' in html
     assert '"/governor/scores/status"' in html
+    assert 'id="cost-status"' in html
+    assert '"/governor/pricing/status"' in html
     assert 'data-tab="decisions"' in html
     assert 'id="view-chat"' in html
     assert 'id="view-settings"' in html

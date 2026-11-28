@@ -22,6 +22,7 @@ from governor.config import GovernorConfig, validate_governor_config
 from governor.db.repositories import CatalogRepository
 from governor.health import HealthState, ModelHealth
 from governor.outcomes import OutcomeEnvelope, validate_outcome_envelope
+from governor.pricing import AccountQuota, ModelPrice, price_is_fresh, quota_is_fresh
 from governor.probes import run_liveness_probe
 from governor.retention import retention_cutoffs
 from governor.router.calibration import calibration_summary
@@ -75,6 +76,27 @@ class CanaryRequest(BaseModel):
 
 class CanaryApproveRequest(BaseModel):
     approved_by: str = Field(min_length=1)
+
+
+class PriceImportRequest(BaseModel):
+    model_id: str
+    input_usd_per_million: float = Field(ge=0.0)
+    output_usd_per_million: float = Field(ge=0.0)
+    source: str = Field(min_length=1)
+
+
+class QuotaImportRequest(BaseModel):
+    provider: str
+    remaining: float = Field(ge=0.0)
+    limit: float = Field(ge=0.0)
+    reset_at: float = Field(gt=0.0)
+    source: str = Field(min_length=1)
+
+
+class SpendCapRequest(BaseModel):
+    daily_usd: float = Field(ge=0.0)
+    approved: bool = False
+    approved_by: str = ""
 
 
 class ShadowRequest(BaseModel):
@@ -1108,6 +1130,162 @@ async def rollback_experiment(request: Request) -> dict[str, Any]:
         reason="human_or_guardrail_rollback",
     )
     return dict(state.experiment_state)
+
+
+@router.post("/governor/pricing/import")
+async def import_model_price(
+    request: Request,
+    body: PriceImportRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    now = time.time()
+    state.model_prices[body.model_id] = {
+        "model_id": body.model_id,
+        "input_usd_per_million": body.input_usd_per_million,
+        "output_usd_per_million": body.output_usd_per_million,
+        "source": body.source,
+        "verified_at": now,
+    }
+    state.cfg.scoring.verified_model_prices[body.model_id] = {
+        "input_usd_per_million": body.input_usd_per_million,
+        "output_usd_per_million": body.output_usd_per_million,
+    }
+    repository = getattr(state, "cost_metadata_repository", None)
+    if repository is not None:
+        await repository.write_price(
+            model_id=body.model_id,
+            input_usd_per_million=body.input_usd_per_million,
+            output_usd_per_million=body.output_usd_per_million,
+            source=body.source,
+            verified_at=now,
+        )
+    return {"model_id": body.model_id, "status": "verified"}
+
+
+@router.get("/governor/pricing/status")
+async def pricing_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    now = time.time()
+    prices: dict[str, dict[str, Any]] = {}
+    for model_id, record in state.model_prices.items():
+        price = ModelPrice(
+            model_id=model_id,
+            input_usd_per_million=float(record["input_usd_per_million"]),
+            output_usd_per_million=float(record["output_usd_per_million"]),
+            source=str(record["source"]),
+            verified_at=float(record["verified_at"]),
+        )
+        fresh = price_is_fresh(
+            price,
+            now=now,
+            max_age_s=state.cfg.cost.price_metadata_max_age_s,
+        )
+        prices[model_id] = {
+            **record,
+            "status": "verified" if fresh else "stale",
+            "age_s": max(0.0, now - float(record["verified_at"])),
+        }
+    return {"count": len(prices), "prices": prices}
+
+
+@router.post("/governor/quota/import")
+async def import_account_quota(
+    request: Request,
+    body: QuotaImportRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    now = time.time()
+    state.account_quotas[body.provider] = {
+        "provider": body.provider,
+        "remaining": body.remaining,
+        "limit": body.limit,
+        "reset_at": body.reset_at,
+        "source": body.source,
+        "verified_at": now,
+    }
+    repository = getattr(state, "cost_metadata_repository", None)
+    if repository is not None:
+        await repository.write_quota(
+            provider=body.provider,
+            remaining=body.remaining,
+            limit=body.limit,
+            reset_at=body.reset_at,
+            source=body.source,
+            verified_at=now,
+        )
+    return {"provider": body.provider, "status": "verified"}
+
+
+@router.get("/governor/quota/status")
+async def quota_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    now = time.time()
+    quotas: dict[str, dict[str, Any]] = {}
+    for provider, record in state.account_quotas.items():
+        quota = AccountQuota(
+            provider=provider,
+            remaining=float(record["remaining"]),
+            limit=float(record["limit"]),
+            reset_at=float(record["reset_at"]),
+            source=str(record["source"]),
+            verified_at=float(record["verified_at"]),
+        )
+        fresh = quota_is_fresh(
+            quota,
+            now=now,
+            max_age_s=state.cfg.cost.quota_metadata_max_age_s,
+        )
+        quotas[provider] = {
+            **record,
+            "status": "verified" if fresh else "stale",
+            "age_s": max(0.0, now - float(record["verified_at"])),
+        }
+    return {"count": len(quotas), "quotas": quotas}
+
+
+@router.post("/governor/spend/cap")
+async def configure_paid_spend_cap(
+    request: Request,
+    body: SpendCapRequest,
+) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    if body.approved and (body.daily_usd <= 0 or not body.approved_by.strip()):
+        raise HTTPException(
+            status_code=400,
+            detail="Approved paid spend requires a positive cap and approved_by",
+        )
+    state.paid_spend_cap = {
+        "daily_usd": body.daily_usd,
+        "approved": body.approved,
+        "approved_by": body.approved_by if body.approved else "",
+    }
+    repository = getattr(state, "cost_metadata_repository", None)
+    if repository is not None:
+        await repository.write_spend_cap(
+            daily_usd=body.daily_usd,
+            approved=body.approved,
+            approved_by=body.approved_by if body.approved else "",
+            at=time.time(),
+        )
+    return dict(state.paid_spend_cap)
+
+
+@router.get("/governor/spend/status")
+async def paid_spend_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    if state.paid_spend_usage["day"] != today:
+        state.paid_spend_usage = {"day": today, "usd": 0.0}
+    return {
+        "cap": dict(state.paid_spend_cap),
+        "usage": dict(state.paid_spend_usage),
+    }
 
 
 @router.post("/governor/evals/replay")
@@ -2195,6 +2373,10 @@ canvas { width:100%!important;height:100%!important; }
       <div class="card-head"><h2>Score recalibration</h2><span class="muted">sample confidence and versions</span></div>
       <div id="score-status" class="kv-list"><div class="empty-state">No recalibration evidence</div></div>
     </article>
+    <article class="card" style="margin-bottom:14px">
+      <div class="card-head"><h2>Price, quota and spend</h2><span class="muted">verified metadata only</span></div>
+      <div id="cost-status" class="kv-list"><div class="empty-state">No cost metadata</div></div>
+    </article>
     <div class="decision-breakdown">
       <article class="card"><div class="card-head"><h2>Sources</h2><span class="muted">Jev · Clef · cache · heuristic</span></div><div class="breakdown-list" id="decision-source-breakdown"><div class="empty-state">No decisions recorded</div></div></article>
       <article class="card"><div class="card-head"><h2>Task types</h2><span class="muted">classified work</span></div><div class="breakdown-list" id="decision-task-breakdown"><div class="empty-state">No decisions recorded</div></div></article>
@@ -2889,6 +3071,31 @@ async function refreshCalibration(){
     document.getElementById("calibration-status").innerHTML='<div class="empty-state">Calibration evidence unavailable</div>';
   }
 }
+async function refreshCost(){
+  try{
+    const [prices,quotas,spend]=await Promise.all([
+      getJson("/governor/pricing/status"),
+      getJson("/governor/quota/status"),
+      getJson("/governor/spend/status"),
+    ]);
+    const priceRows=Object.entries(prices.prices||{}).slice(0,6).map(([id,row])=>configRow(
+      escapeHtml(id),
+      `${row.status||"unknown"} · $${Number(row.input_usd_per_million||0).toFixed(2)} in / $${Number(row.output_usd_per_million||0).toFixed(2)} out`
+    ));
+    const quotaRows=Object.entries(quotas.quotas||{}).slice(0,4).map(([provider,row])=>configRow(
+      escapeHtml(provider),
+      `${row.status||"unknown"} · ${row.remaining||0}/${row.limit||0}`
+    ));
+    document.getElementById("cost-status").innerHTML=[
+      configRow("Paid cap",`${spend.cap?.approved?"approved":"blocked"} · $${Number(spend.cap?.daily_usd||0).toFixed(2)}/day`),
+      configRow("Paid usage",`$${Number(spend.usage?.usd||0).toFixed(4)} · ${escapeHtml(spend.usage?.day||"")}`),
+      ...priceRows,
+      ...quotaRows,
+    ].join("");
+  }catch(e){
+    document.getElementById("cost-status").innerHTML='<div class="empty-state">Cost metadata unavailable</div>';
+  }
+}
 async function refreshScores(){
   try{
     const status=await getJson("/governor/scores/status");
@@ -3069,7 +3276,7 @@ function activateTab(tab){
   if(tab==="routes")renderRoutes();
   if(tab==="requests")renderRequests();
   if(tab==="metrics")renderMetrics();
-  if(tab==="decisions"){renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();refreshScores();}
+  if(tab==="decisions"){renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();refreshScores();refreshCost();}
   if(tab==="chat"){
     document.getElementById("chat-profile-value").textContent=chatProfile;
     if(!chatModelsLoaded)loadChatModels();
@@ -3116,7 +3323,7 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape")closeDrawers
 document.getElementById("refresh-routes").addEventListener("click",renderRoutes);
 document.getElementById("refresh-config").addEventListener("click",renderConfig);
 document.getElementById("refresh-metrics").addEventListener("click",renderMetrics);
-document.getElementById("refresh-decisions").addEventListener("click",()=>{renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();refreshScores();});
+document.getElementById("refresh-decisions").addEventListener("click",()=>{renderDecisions();refreshReplay();refreshExperiments();refreshCalibration();refreshScores();refreshCost();});
 document.getElementById("replay-run").addEventListener("click",runReplay);
 document.getElementById("replay-cancel").addEventListener("click",cancelReplay);
 document.getElementById("experiment-shadow").addEventListener("click",()=>setExperiment("/governor/experiments/shadow"));

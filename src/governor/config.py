@@ -212,6 +212,15 @@ class ScoringConfig(BaseModel):
     verified_cost_reference_usd_per_million: float = Field(default=40.0, gt=0.0)
 
 
+class CostConfig(BaseModel):
+    price_metadata_max_age_s: int = Field(default=86400, ge=60)
+    quota_metadata_max_age_s: int = Field(default=300, ge=60)
+    daily_paid_spend_usd: float = Field(default=0.0, ge=0.0)
+    paid_spend_human_approved: bool = False
+    paid_spend_approved_by: str = ""
+    estimated_output_tokens: int = Field(default=512, ge=1)
+
+
 class GovernorConfig(BaseModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     upstream: UpstreamConfig = Field(default_factory=UpstreamConfig)
@@ -225,6 +234,7 @@ class GovernorConfig(BaseModel):
     storage: StorageConfig = Field(default_factory=StorageConfig)
     alerts: AlertConfig = Field(default_factory=AlertConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
+    cost: CostConfig = Field(default_factory=CostConfig)
 
 
 class Secrets(BaseSettings):
@@ -331,6 +341,11 @@ def validate_governor_config(raw: dict[str, Any]) -> tuple[str, ...]:
         issues.append("scoring.prior_version: must be non-empty")
     if not cfg.scoring.policy_version.strip():
         issues.append("scoring.policy_version: must be non-empty")
+    if cfg.cost.paid_spend_human_approved:
+        if cfg.cost.daily_paid_spend_usd <= 0:
+            issues.append("cost.daily_paid_spend_usd: must be positive when spend is approved")
+        if not cfg.cost.paid_spend_approved_by.strip():
+            issues.append("cost.paid_spend_approved_by: required for paid spend approval")
     canary_stages = cfg.decision.canary_stages
     if (
         not canary_stages

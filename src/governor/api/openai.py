@@ -18,6 +18,14 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from governor.catalog import UpstreamModel
 from governor.errors import FailureClass
 from governor.health import apply_time_transition, is_routable, on_failure, on_success
+from governor.pricing import (
+    ModelPrice,
+    SpendCap,
+    SpendUsage,
+    estimate_paid_request_usd,
+    price_is_fresh,
+    spend_cap_allows,
+)
 from governor.router.decision import heuristic_decide
 from governor.router.experiments import canary_is_enabled, shadow_should_sample
 from governor.router.features import extract
@@ -35,6 +43,95 @@ from governor.telemetry import (
 from governor.upstream import UpstreamClient
 
 router = APIRouter()
+
+
+def _paid_spend_gate(
+    state: Any,
+    *,
+    model_id: str,
+    body: dict[str, Any],
+) -> bool:
+    record = state.model_prices.get(model_id)
+    if not isinstance(record, dict):
+        return False
+    try:
+        price = ModelPrice(
+            model_id=model_id,
+            input_usd_per_million=float(record["input_usd_per_million"]),
+            output_usd_per_million=float(record["output_usd_per_million"]),
+            source=str(record["source"]),
+            verified_at=float(record["verified_at"]),
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
+    now = time.time()
+    if not price_is_fresh(
+        price,
+        now=now,
+        max_age_s=state.cfg.cost.price_metadata_max_age_s,
+    ):
+        return False
+    cap_record = state.paid_spend_cap
+    cap = SpendCap(
+        daily_usd=float(cap_record["daily_usd"]),
+        approved=bool(cap_record["approved"]),
+        approved_by=str(cap_record["approved_by"]),
+    )
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    usage_record = state.paid_spend_usage
+    if usage_record["day"] != today:
+        usage_record = {"day": today, "usd": 0.0}
+        state.paid_spend_usage = usage_record
+    usage = SpendUsage(day=today, usd=float(usage_record["usd"]))
+
+    messages = body.get("messages")
+    prompt_chars = 0
+    if isinstance(messages, list):
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
+            if isinstance(content, str):
+                prompt_chars += len(content)
+            elif isinstance(content, list):
+                prompt_chars += sum(
+                    len(str(item.get("text", ""))) for item in content if isinstance(item, dict)
+                )
+    input_tokens = int(prompt_chars / max(0.1, state.cfg.routing.prompt_chars_per_token))
+    max_tokens_value = body.get("max_tokens")
+    output_tokens = (
+        max_tokens_value
+        if isinstance(max_tokens_value, int)
+        else state.cfg.cost.estimated_output_tokens
+    )
+    increment = estimate_paid_request_usd(
+        price,
+        input_tokens=input_tokens,
+        output_tokens=max(1, output_tokens),
+    )
+    if not spend_cap_allows(cap, usage, increment_usd=increment):
+        return False
+    state.paid_spend_usage = {
+        "day": today,
+        "usd": usage.usd + increment,
+    }
+    repository = getattr(state, "cost_metadata_repository", None)
+    if repository is not None:
+        usage_task = asyncio.create_task(
+            repository.write_usage(
+                day=today,
+                usd=usage.usd + increment,
+            )
+        )
+        state.paid_spend_usage_tasks[today] = usage_task
+
+        def usage_done(completed: asyncio.Task[None]) -> None:
+            state.paid_spend_usage_tasks.pop(today, None)
+            with suppress(Exception):
+                completed.result()
+
+        usage_task.add_done_callback(usage_done)
+    return True
 
 
 def _shadow_text_body(
@@ -811,6 +908,76 @@ async def chat_completions(
     fallbacks = [] if x_governor_model else route.fallbacks
     upstream_body = dict(body)
     upstream_body["model"] = primary
+    primary_catalog_model = next(
+        (model for model in catalog if model.id == primary),
+        None,
+    )
+    if (
+        primary_catalog_model is not None
+        and primary_catalog_model.tier == "paid"
+        and not _paid_spend_gate(state, model_id=primary, body=upstream_body)
+    ):
+        free_fallback = next(
+            (
+                model_id
+                for model_id in fallbacks
+                if (
+                    (
+                        fallback_model := next(
+                            (item for item in catalog if item.id == model_id),
+                            None,
+                        )
+                    )
+                    is not None
+                    and fallback_model.cls == "chat"
+                    and fallback_model.tier == "free"
+                )
+            ),
+            "",
+        )
+        if free_fallback:
+            primary = free_fallback
+            fallbacks = [model_id for model_id in fallbacks if model_id != free_fallback]
+            upstream_body["model"] = primary
+        else:
+            state.route_legs[route_id].append(
+                {
+                    "leg_role": "primary",
+                    "profile": profile,
+                    "model_id": primary,
+                    "status": "paid_spend_cap",
+                    "ok": False,
+                    "attempt": 0,
+                    "failure": "paid_spend_cap",
+                }
+            )
+            await _persist_route_trace(
+                state,
+                route_id=route_id,
+                profile=profile,
+                status="paid_spend_cap",
+                primary_model=primary,
+            )
+            REQUESTS_TOTAL.labels(
+                profile=profile,
+                model=primary,
+                outcome="paid_spend_cap",
+            ).inc()
+            return JSONResponse(
+                status_code=402,
+                content={
+                    "error": {
+                        "message": "Paid model blocked by spend policy",
+                        "type": "paid_spend_cap",
+                        "code": "paid_spend_cap",
+                    }
+                },
+                headers={
+                    "x-governor-route-id": route_id,
+                    "x-governor-fallbacks": "0",
+                    "x-governor-reason": "paid spend not approved or budget unavailable",
+                },
+            )
     if experiment_mode == "canary" and canary_enabled:
         runtime_experiment["canary_exposure_count"] = (
             int(runtime_experiment.get("canary_exposure_count") or 0) + 1

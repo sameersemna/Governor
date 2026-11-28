@@ -207,3 +207,41 @@ class ScoreSnapshot(Base):
     prior_version: Mapped[str] = mapped_column(Text, nullable=False, default="v1")
     policy_version: Mapped[str] = mapped_column(Text, nullable=False, default="v1")
     at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
+class ModelPriceRow(Base):
+    __tablename__ = "model_prices"
+
+    model_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    input_usd_per_million: Mapped[float] = mapped_column(Float, nullable=False)
+    output_usd_per_million: Mapped[float] = mapped_column(Float, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    verified_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
+class AccountQuotaRow(Base):
+    __tablename__ = "account_quotas"
+
+    provider: Mapped[str] = mapped_column(Text, primary_key=True)
+    remaining: Mapped[float] = mapped_column(Float, nullable=False)
+    limit: Mapped[float] = mapped_column(Float, nullable=False)
+    reset_at: Mapped[float] = mapped_column(Float, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
+    verified_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)
+
+
+class PaidSpendUsageRow(Base):
+    __tablename__ = "paid_spend_usage"
+
+    day: Mapped[str] = mapped_column(Text, primary_key=True)
+    usd: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class PaidSpendCapRow(Base):
+    __tablename__ = "paid_spend_caps"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    daily_usd: Mapped[float] = mapped_column(Float, nullable=False)
+    approved: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    approved_by: Mapped[str] = mapped_column(Text, nullable=False)
+    at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False)

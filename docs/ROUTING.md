@@ -186,7 +186,9 @@ last 24 h; unknown ⇒ 0.5.
 **C — cost.** free = 1.0, paid = 0.3 unless
 `scoring.verified_model_prices` contains complete verified input/output USD-per-million
 values for that exact model. Incomplete or absent pricing remains 0.3; no daily paid-spend
-budget cap is active until real pricing and a cap policy are configured.
+budget is active until real pricing and an explicitly human-approved cap are configured.
+Paid candidates are estimated from input/output token rates and blocked with a paid-spend
+402 (or replaced by a free ranked fallback) outside the verified budget.
 
 ### 4.3 Selection
 

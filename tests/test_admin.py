@@ -36,6 +36,65 @@ async def test_admin_calibration_reports_no_unlabeled_evidence(
     assert response.json()["basis"] == "labeled_eval_or_verified_human_outcome"
 
 
+async def test_admin_price_quota_and_spend_metadata_is_visible_and_bounded(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        price = await client.post(
+            "/governor/pricing/import",
+            json={
+                "model_id": "cl/known",
+                "input_usd_per_million": 3.0,
+                "output_usd_per_million": 15.0,
+                "source": "verified-import",
+            },
+        )
+        price_status = await client.get("/governor/pricing/status")
+        quota = await client.post(
+            "/governor/quota/import",
+            json={
+                "provider": "anthropic",
+                "remaining": 12,
+                "limit": 100,
+                "reset_at": 2000000000.0,
+                "source": "quota-import",
+            },
+        )
+        quota_status = await client.get("/governor/quota/status")
+        spend = await client.post(
+            "/governor/spend/cap",
+            json={
+                "daily_usd": 1.25,
+                "approved": True,
+                "approved_by": "test-operator",
+            },
+        )
+        spend_status = await client.get("/governor/spend/status")
+
+    assert price.status_code == 200
+    assert price_status.status_code == 200
+    assert price_status.json()["prices"]["cl/known"]["status"] == "verified"
+    assert quota.status_code == 200
+    assert quota_status.status_code == 200
+    assert quota_status.json()["quotas"]["anthropic"]["status"] == "verified"
+    assert spend.status_code == 200
+    assert spend_status.status_code == 200
+    assert spend_status.json()["cap"]["daily_usd"] == 1.25
+    assert spend_status.json()["cap"]["approved"] is True
+
+
 async def test_admin_score_status_reports_sample_confidence_and_versions(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,

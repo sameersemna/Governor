@@ -127,7 +127,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   statistical/operational guardrails and human-gated promotion for new providers/evaluators.
 - [x] **P4-T11 Statistical score recalibration** — recompute quality/reliability/latency/cost
   with sample counts and confidence; version priors and policy weights.
-- [ ] **P4-T12 Price/quota discovery** — reconcile prices, account quotas, metadata age,
+- [x] **P4-T12 Price/quota discovery** — reconcile prices, account quotas, metadata age,
   unknown values and spend caps.
 - [ ] **P4-T13 Self-healing profile controls** — maintenance/kill-switch/profile disablement
   inside policy bounds with last-known-good rollback.

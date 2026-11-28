@@ -42,3 +42,17 @@ def test_config_validation_rejects_unordered_canary_stages(
     issues = validate_governor_config(raw)
 
     assert any("canary_stages" in issue for issue in issues)
+
+
+def test_config_validation_rejects_paid_spend_approval_without_limit(
+    cfg: GovernorConfig,
+) -> None:
+    raw = cfg.model_dump(mode="python")
+    raw["cost"]["paid_spend_human_approved"] = True
+    raw["cost"]["daily_paid_spend_usd"] = 0.0
+    raw["cost"]["paid_spend_approved_by"] = ""
+
+    issues = validate_governor_config(raw)
+
+    assert any("daily_paid_spend_usd" in issue for issue in issues)
+    assert any("paid_spend_approved_by" in issue for issue in issues)
