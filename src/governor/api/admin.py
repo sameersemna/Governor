@@ -15,6 +15,7 @@ from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, Field
 
+from governor.alerts import evaluate_governor_alerts, send_alert_webhook
 from governor.catalog import candidates_for, prior_for
 from governor.config import GovernorConfig, validate_governor_config
 from governor.db.repositories import CatalogRepository
@@ -67,6 +68,41 @@ def _authorized(request: Request) -> bool:
 def _guard(request: Request) -> None:
     if not _authorized(request):
         raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+@router.get("/governor/alerts/status")
+async def alert_status(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    alerts = evaluate_governor_alerts(state)
+    return {
+        "active_count": sum(1 for alert in alerts if alert.active),
+        "alerts": [
+            {
+                "name": alert.name,
+                "severity": alert.severity,
+                "active": alert.active,
+                "detail": alert.detail,
+            }
+            for alert in alerts
+        ],
+    }
+
+
+@router.post("/governor/alerts/test")
+async def test_alert_webhook(request: Request) -> dict[str, Any]:
+    _guard(request)
+    state = request.app.state.gov
+    webhook_url = state.secrets.alert_webhook_url
+    if not webhook_url:
+        return {"sent": False, "reason": "alert_webhook_url_not_configured"}
+    alerts = evaluate_governor_alerts(state)
+    sent = await send_alert_webhook(
+        webhook_url,
+        alerts,
+        timeout_s=state.cfg.alerts.notification_timeout_s,
+    )
+    return {"sent": sent}
 
 
 @router.get("/governor/catalog/reconciliation")
@@ -1424,6 +1460,10 @@ canvas { width:100%!important;height:100%!important; }
     <article class="card kpi"><div class="kpi-head"><span>Route decisions</span><div class="kpi-icon">↗</div></div><div class="kpi-value" id="requests-count">—</div><div class="kpi-sub">Prometheus observations</div></article>
     <article class="card kpi"><div class="kpi-head"><span>Redis state</span><div class="kpi-icon">◆</div></div><div class="kpi-value" id="redis-state">{redis_initial}</div><div class="kpi-sub" id="redis-sub">hot state connected</div></article>
   </section>
+  <article class="card" id="governor-alert-status" style="margin-top:14px">
+    <div class="card-head"><h2>Operational alerts</h2><span class="muted" id="alert-status-count">Checking...</span></div>
+    <div class="kv-list" id="governor-alert-list"><div class="empty-state">Loading alerts...</div></div>
+  </article>
   <section class="grid middle">
     <article class="card"><div class="card-head"><h2>Request activity</h2><span class="muted">prometheus</span></div><div class="chart-wrap"><canvas id="activityChart"></canvas></div></article>
     <article class="card"><div class="card-head"><h2>Model health</h2><span class="muted">current</span></div><div class="health-ring" id="health-ring"><div class="ring-value"><strong id="health-total">{total_initial}</strong><span class="muted">models</span></div></div><div class="legend"><span><i style="background:var(--green)"></i><b id="healthy-pct">{round(healthy_initial/total_initial*100)}%</b> healthy</span><span><i style="background:var(--amber)"></i><b id="degraded-pct">{round(degraded_initial/total_initial*100)}%</b> degraded</span><span><i style="background:var(--red)"></i><b id="failed-pct">{round(failed_initial/total_initial*100)}%</b> failed</span></div></article>
@@ -1655,20 +1695,24 @@ const state={chart:null,profile:"coder"};
 async function getJson(path){const r=await fetch(path,{cache:"no-store"});if(!r.ok)throw new Error(path+" "+r.status);return r.json()}
 async function refresh(){
   try{
-    const [upstream, ranked, routes, health] = await Promise.all([
+    const [upstream, ranked, routes, health, alertStatus] = await Promise.all([
       getJson("/governor/upstream"),
       getJson("/governor/models?profile=coder&task_type=debug"),
       getJson("/governor/routes"),
       fetch("/metrics",{cache:"no-store"}).then(r=>{
         if(!r.ok) throw new Error("metrics "+r.status);
         return r.text();
-      })
+      }),
+      getJson("/governor/alerts/status")
     ]);
     document.getElementById("catalog-size").textContent=upstream.catalog_size;
     document.getElementById("chat-count").textContent=(upstream.class_counts.chat||0)+" chat models";
     document.getElementById("redis-state").textContent=upstream.redis==="ok"?"Online":"Degraded";
     document.getElementById("redis-sub").textContent=upstream.redis==="ok"?"hot state connected":"in-memory fallback";
     document.getElementById("upstream-short").textContent=upstream.redis==="ok"?"All systems operational":"Redis degraded";
+    const activeAlerts=(alertStatus.alerts||[]).filter(alert=>alert.active);
+    document.getElementById("alert-status-count").textContent=activeAlerts.length+" active";
+    document.getElementById("governor-alert-list").innerHTML=activeAlerts.length?activeAlerts.map(alert=>`<div class="kv-row"><span>${escapeHtml(alert.name)} · ${escapeHtml(alert.severity)}</span><strong>${escapeHtml(alert.detail)}</strong></div>`).join(""):'<div class="empty-state">No active operational alerts</div>';
     const requestMatch=[...health.matchAll(/governor_requests_total\\{[^}]*\\} ([0-9.]+)/g)];
     const requestTotal=requestMatch.reduce((sum,m)=>sum+Number(m[1]),0);
     document.getElementById("requests-count").textContent=requestTotal>=1000?(requestTotal/1000).toFixed(1)+"k":String(requestTotal);

@@ -1,0 +1,30 @@
+groups:
+  - name: governor-routing
+    interval: 30s
+    rules:
+      - alert: GovernorNoCandidates
+        expr: increase(governor_requests_total{outcome="no_candidates"}[10m]) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Governor cannot satisfy one or more requests"
+          description: "A no-candidate route occurred in the last 10 minutes."
+
+      - alert: GovernorFallbackExhaustion
+        expr: increase(governor_requests_total{outcome="upstream_failed"}[10m]) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Governor upstream fallback chains were exhausted"
+          description: "One or more requests exhausted all eligible upstream fallbacks."
+
+      - alert: GovernorMidstreamProtocolFailure
+        expr: increase(governor_requests_total{outcome="protocol_error"}[10m]) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Governor detected an upstream protocol interruption"
+          description: "One or more streams ended after commitment or with an invalid protocol."

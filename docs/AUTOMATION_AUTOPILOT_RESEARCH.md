@@ -91,6 +91,7 @@ promotion require explicit human ownership.
 
 8. **Alerts and incident automation**
    - Prometheus metrics exist, but no alert rules or notification automation are present.
+   - Prometheus alert rules and an in-process alert status/webhook hook are now present.
    - Redis/Postgres degradation is logged and served through fallbacks, not escalated.
 
 9. **Deployment and live validation**

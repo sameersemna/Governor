@@ -108,7 +108,7 @@ human approval for data-policy, evaluator, new-provider and consequential promot
   status is visible through the admin API/UI.
 - [x] **P4-T2 Configuration validation and publication** — validate profile requirements,
   regex cycles, fallback IDs, weights, thresholds and secret presence; publish atomically.
-- [ ] **P4-T3 Alert and notification rules** — add alert rules and bounded notification hooks
+- [x] **P4-T3 Alert and notification rules** — add alert rules and bounded notification hooks
   for stale catalog, no candidates, fallback exhaustion, storage degradation, timeouts,
   midstream interruption and sweep failure.
 - [ ] **P4-T4 Retention and purge** — scheduled, auditable purge of request logs, traces,

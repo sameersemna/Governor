@@ -63,6 +63,7 @@ class AppState:
         self.last_good_config = cfg.model_copy(deep=True)
         self.config_version = 0
         self.config_published_at = 0.0
+        self.alerts_last_notified = 0.0
         self.upstream = upstream
         self.secrets = secrets
         self.upstream_transport = upstream_transport

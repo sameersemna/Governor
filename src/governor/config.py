@@ -156,6 +156,14 @@ class StorageConfig(BaseModel):
     request_log_retention_days: int = Field(default=30, ge=1)
 
 
+class AlertConfig(BaseModel):
+    stale_catalog_s: int = Field(default=3600, ge=60)
+    recent_route_window_s: int = Field(default=600, ge=60)
+    notification_interval_s: int = Field(default=300, ge=30)
+    notification_cooldown_s: int = Field(default=300, ge=30)
+    notification_timeout_s: float = Field(default=5.0, gt=0)
+
+
 class ScoringConfig(BaseModel):
     bayesian_prior_count: int = 5
     eval_half_life_h: float = 168
@@ -182,6 +190,7 @@ class GovernorConfig(BaseModel):
     routing: RoutingConfig = Field(default_factory=RoutingConfig)
     evals: EvalsConfig = Field(default_factory=EvalsConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
+    alerts: AlertConfig = Field(default_factory=AlertConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
 
 
@@ -196,6 +205,7 @@ class Secrets(BaseSettings):
     database_url_sync: str = "postgresql://governor:governor@latitude:5432/governor"
     redis_url: str = "redis://latitude:6379/3"
     redis_prefix: str = "gov"
+    alert_webhook_url: str = ""
 
     def client_keys(self) -> set[str]:
         return {k.strip() for k in self.api_keys.split(",") if k.strip()}

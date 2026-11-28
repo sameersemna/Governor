@@ -30,6 +30,7 @@ import structlog
 # APScheduler 3.11 does not ship py.typed; the public API is used without extensions.
 from apscheduler.schedulers.asyncio import AsyncIOScheduler  # type: ignore[import-untyped]
 
+from governor.alerts import evaluate_governor_alerts, send_alert_webhook
 from governor.config import HealthConfig
 from governor.errors import FailureClass, classify_status, retry_after_s
 from governor.health import HealthState, HealthStore, on_failure, on_success
@@ -405,6 +406,14 @@ class GovernorScheduler:
         self.scheduler.add_job(
             safe_job,
             "interval",
+            seconds=self.cfg.alerts.notification_interval_s,
+            id="alert-notification",
+            replace_existing=True,
+            args=("alerts.notify", self._notify_alerts),
+        )
+        self.scheduler.add_job(
+            safe_job,
+            "interval",
             seconds=86400,
             id="eval-nightly",
             replace_existing=True,
@@ -622,6 +631,23 @@ class GovernorScheduler:
                 scores=scores,
                 now=now,
             )
+
+    async def _notify_alerts(self) -> None:
+        now = time.time()
+        cooldown_s = self.cfg.alerts.notification_cooldown_s
+        if now - getattr(self.state, "alerts_last_notified", 0.0) < cooldown_s:
+            return
+        alerts = evaluate_governor_alerts(self.state, now=now)
+        webhook_url = getattr(self.state.secrets, "alert_webhook_url", "")
+        if not webhook_url:
+            return
+        sent = await send_alert_webhook(
+            webhook_url,
+            alerts,
+            timeout_s=self.cfg.alerts.notification_timeout_s,
+        )
+        if sent:
+            self.state.alerts_last_notified = now
 
     async def _nightly_evals(self) -> None:
         import asyncio

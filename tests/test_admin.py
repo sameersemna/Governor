@@ -35,6 +35,33 @@ async def test_admin_calibration_reports_no_unlabeled_evidence(
     assert response.json()["basis"] == "labeled_eval_or_verified_human_outcome"
 
 
+async def test_admin_alert_status_reports_active_governor_alerts(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        app.state.gov.quarantined_models.add("test/quarantined")
+        response = await client.get("/governor/alerts/status")
+
+    assert response.status_code == 200
+    alerts = response.json()["alerts"]
+    assert isinstance(alerts, list)
+    assert any(
+        alert["name"] == "catalog-quarantine" and alert["active"] is True for alert in alerts
+    )
+
+
 async def test_admin_catalog_reconciliation_and_approval(
     cfg: GovernorConfig,
     fake_upstream: FakeUpstream,
