@@ -1952,7 +1952,7 @@ function updateChatProfileUI(){
   const research=chatProfile==="research";
   const longContext=chatProfile==="long-context";
   const reasoning=chatProfile==="reasoning";
-  const document=chatProfile==="document";
+  const documentProfile=chatProfile==="document";
   const systemonePanel=document.getElementById("chat-systemone-panel");
   const text2imagePanel=document.getElementById("chat-text2image-panel");
   const agentPanel=document.getElementById("chat-agent-panel");
@@ -1986,7 +1986,7 @@ function updateChatProfileUI(){
       ? "Paste or describe the large context to analyze..."
       : reasoning
       ? "Describe the problem to solve step by step..."
-      : document
+      : documentProfile
       ? "Describe the document task or paste document context..."
       : "Message a Governor profile...";
   }
