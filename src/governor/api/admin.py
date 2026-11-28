@@ -1392,7 +1392,7 @@ canvas { width:100%!important;height:100%!important; }
     <div class="chat-layout">
       <article class="card chat-panel">
         <div class="chat-messages" id="chat-messages" aria-live="polite" aria-label="Chat transcript">
-          <div class="chat-empty" id="chat-empty"><strong>Test a Governor profile</strong>Choose coder, coder-high, vision, text2image, or systemone and send a prompt.</div>
+          <div class="chat-empty" id="chat-empty"><strong>Test a Governor profile</strong>Choose coder, coder-high, vision, text2image, systemone, or agent and send a prompt.</div>
         </div>
         <div class="chat-composer">
           <div class="chat-toolbar">
@@ -1410,6 +1410,9 @@ canvas { width:100%!important;height:100%!important; }
           </div>
           <div class="chat-profile-options" id="chat-text2image-panel" hidden>
             <span class="muted">Text-to-image · image output models · generated previews</span>
+          </div>
+          <div class="chat-profile-options" id="chat-agent-panel" hidden>
+            <span class="muted">Agent · tool-calling chat models · preserve tool state across fallbacks</span>
           </div>
           <div class="chat-image-preview" id="chat-image-preview" hidden aria-label="Generated image preview"></div>
           <div class="chat-input-row">
@@ -1612,7 +1615,7 @@ const tabMeta={
   requests:{title:"Request logs",subtitle:"In-process request records and route outcomes"},
   metrics:{title:"Prometheus metrics",subtitle:"Traffic, fallbacks, health and scrape freshness"},
   decisions:{title:"System One decisions",subtitle:"Classifier chain, cache, task, complexity, and routing trace"},
-  chat:{title:"Chat test console",subtitle:"Send prompts to coder, coder-high, and vision profiles"},
+  chat:{title:"Chat test console",subtitle:"Send prompts to Governor routing profiles"},
   settings:{title:"Runtime settings",subtitle:"Non-secret configuration loaded by Governor"}
 };
 let modelRows=[];
@@ -1930,12 +1933,15 @@ async function loadChatModels(){
 function updateChatProfileUI(){
   const systemone=chatProfile==="systemone";
   const text2image=chatProfile==="text2image";
+  const agent=chatProfile==="agent";
   const systemonePanel=document.getElementById("chat-systemone-panel");
   const text2imagePanel=document.getElementById("chat-text2image-panel");
+  const agentPanel=document.getElementById("chat-agent-panel");
   const stream=document.getElementById("chat-stream-toggle");
   const prompt=document.getElementById("chat-prompt");
   if(systemonePanel)systemonePanel.hidden=!systemone;
   if(text2imagePanel)text2imagePanel.hidden=!text2image;
+  if(agentPanel)agentPanel.hidden=!agent;
   if(stream){
     stream.checked=false;
     stream.disabled=systemone||text2image;
@@ -1945,6 +1951,8 @@ function updateChatProfileUI(){
       ? "Describe the state/request to classify..."
       : text2image
       ? "Describe the image to generate..."
+      : agent
+      ? "Describe the task for a tool-calling agent..."
       : "Message a Governor profile...";
   }
   document.getElementById("chat-profile-value").textContent=chatProfile;

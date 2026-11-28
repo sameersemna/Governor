@@ -83,6 +83,13 @@ profiles:
     allow_paid: false
     reasoning_effort: null
     weights: { quality: 0.50, reliability: 0.30, latency: 0.20, cost: 0.00 }
+  agent:
+    description: General-purpose tool-calling agents across chat models.
+    requires: { tools: true }
+    pattern: single
+    allow_paid: false
+    reasoning_effort: medium
+    weights: { quality: 0.50, reliability: 0.25, latency: 0.15, cost: 0.10 }
 
 # Hand-set priors (0..1) for quality per profile. Applied by fnmatch on model id.
 # These only seed the ranking; evals and live telemetry take over as data arrives.
@@ -117,6 +124,14 @@ priors:
   systemone:
     '*jev*': 0.90
     '*clef*': 0.85
+    '*': 0.50
+  agent:
+    '*nemotron-3-ultra*': 0.88
+    '*laguna-s*': 0.86
+    '*gpt-oss*': 0.84
+    '*qwen3-coder*': 0.82
+    '*deepseek-v4*': 0.80
+    '*kimi-k3*': 0.78
     '*': 0.50
 
 # ---------------------------------------------------------------------------

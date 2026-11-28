@@ -7,7 +7,7 @@ is set; otherwise open (LAN only).
 
 ### `GET /v1/models`
 Returns the configured profiles (`coder`, `coder-high`, `vision`, `text2image`,
-`systemone`) with `owned_by: governor`.
+`systemone`, `agent`) with `owned_by: governor`.
 
 ### `POST /v1/chat/completions`
 Standard body. `model` must be a profile name (also accepted: `governor/<profile>`).

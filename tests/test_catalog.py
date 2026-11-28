@@ -82,15 +82,19 @@ def test_profile_candidates(cfg: GovernorConfig, catalog: list[UpstreamModel]) -
     high = candidates_for(catalog, cfg.profiles["coder-high"])
     text2image = candidates_for(catalog, cfg.profiles["text2image"])
     systemone = candidates_for(catalog, cfg.profiles["systemone"])
+    agent = candidates_for(catalog, cfg.profiles["agent"])
     assert coder and vision and high
     assert text2image
     assert systemone
+    assert agent
     assert all(m.capabilities.tools and m.tier == "free" for m in coder)
     assert all(m.capabilities.vision for m in vision)
     assert any(m.tier == "paid" for m in high)
     assert all(m.cls == "chat" for m in coder + vision + high)
     assert all(m.capabilities.image_output for m in text2image)
     assert all(m.cls == "decision" for m in systemone)
+    assert all(m.cls == "chat" and m.capabilities.tools for m in agent)
+    assert all(m.tier == "free" for m in agent)
 
 
 def test_priors_most_specific_wins(cfg: GovernorConfig) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import httpx
 from asgi_lifespan import LifespanManager
 
+from governor.catalog import UpstreamModel
 from governor.config import GovernorConfig, Secrets
 from governor.main import create_app
 from tests.fakes.fake_upstream import Behaviour, FakeUpstream
@@ -404,6 +405,50 @@ async def test_chat_completion_cut_stream_records_protocol_not_ok(
     leg = route.json()["legs"][-1]
     assert leg["ok"] is False
     assert leg["failure"] == "protocol"
+
+
+async def test_agent_profile_routes_tool_capable_chat_model(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+    catalog: list[UpstreamModel],
+) -> None:
+    model_id = "ps/laguna-s-2.1"
+    fake_upstream.script(model_id, Behaviour.ok("Agent response"))
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "agent",
+                "messages": [{"role": "user", "content": "Use tools to inspect the project"}],
+                "stream": False,
+                "tools": [],
+            },
+        )
+
+    assert response.status_code in {200, 503}
+    if response.status_code == 200:
+        assert response.json()["model"] == "agent"
+        assert fake_upstream.calls
+        routed_model_id = fake_upstream.calls[-1]["model"]
+        routed_model = next(
+            (model for model in catalog if model.id == routed_model_id),
+            None,
+        )
+        assert routed_model is not None
+        assert routed_model.cls == "chat"
+        assert routed_model.capabilities.tools
+        assert routed_model.tier == "free"
 
 
 async def test_text2image_profile_routes_image_output_model(

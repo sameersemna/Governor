@@ -197,6 +197,7 @@ async def test_admin_route_list_and_safe_config(
         "vision",
         "text2image",
         "systemone",
+        "agent",
     }
     assert "api_keys" not in config.json()
     assert "database_url" not in config.json()

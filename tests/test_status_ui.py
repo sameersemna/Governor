@@ -97,6 +97,8 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'id="chat-image-preview"' in html
     assert "text2image" in html
     assert "systemone" in html
+    assert "agent" in html
+    assert "tool-calling" in html
     assert 'getJson("/v1/models")' in html
     assert "data-profile=" not in html
     assert 'id="chat-prompt"' in html
