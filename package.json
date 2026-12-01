@@ -1,0 +1,31 @@
+{
+  "name": "governor",
+  "version": "1.0.0",
+  "description": "A self-hosted, OpenAI-compatible **model governor** that sits on top of [9Router](https://github.com/decolua/9router). It keeps a live, measured ranking of every upstream model (working? how fast? how good at what?) and serves three virtual models:",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "npm run test:ui-ux",
+    "test:ui-ux": "playwright test tests/ui-ux-regression",
+    "test:ui-ux:headed": "playwright test tests/ui-ux-regression --headed"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sameersemna/Governor.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/sameersemna/Governor/issues"
+  },
+  "homepage": "https://github.com/sameersemna/Governor#readme",
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.65.1"
+  }
+}

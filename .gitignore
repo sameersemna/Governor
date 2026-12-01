@@ -12,3 +12,6 @@ tests/fixtures/9router_models.json
 .coverage
 coverage.json
 *.prs
+node_modules/
+test-results/
+playwright-report/

@@ -99,6 +99,21 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert '"/governor/control/status"' in html
     assert 'id="secret-lifecycle-status"' in html
     assert '"/governor/secrets/status"' in html
+    assert 'id="theme-toggle"' in html
+    assert 'id="main-content"' in html
+    assert 'class="skip-link"' in html
+    assert "function applyTheme(theme)" in html
+    assert "prefers-reduced-motion" in html
+    assert 'role="status" aria-live="polite"' in html
+    assert "function openDrawer(drawer" in html
+    assert "function trapDrawerFocus(event)" in html
+    assert "drawerTriggerDetail" in html
+    assert "drawerTriggerRoute" in html
+    assert "restore?.focus({" in html
+    assert '<dialog class="detail-drawer"' in html
+    assert "drawer.showModal()" in html
+    assert "drawer.close()" in html
+    assert 'drawer.addEventListener("close"' in html
     assert 'EventSource("/governor/events/stream")' in html
     assert "window.confirm(" in html
     assert 'data-tab="decisions"' in html
@@ -138,7 +153,7 @@ async def test_status_ui_has_operations_dashboard_sections(
     assert 'id="detail-drawer"' in html
     assert 'id="route-drawer"' in html
     assert 'id="view-overview" class="view active"' in html
-    assert 'id="view-models" class="view" aria-label="Model pool" aria-hidden="true" inert' in html
+    assert 'id="view-models" class="view" role="tabpanel"' in html
     assert 'id="detail-drawer"' in html
     assert 'aria-hidden="true" inert' in html
     assert 'data-tab="requests"' in html
@@ -193,3 +208,60 @@ async def test_status_ui_has_viewport_safe_mobile_chat_layout(
     assert "String.fromCharCode(10)" in html
     assert "String.fromCharCode(10,10)" in html
     assert "setInterval(refresh,30000)" in html
+
+
+async def test_status_ui_has_round2_layout_accessibility_primitives(
+    cfg: GovernorConfig,
+    fake_upstream: FakeUpstream,
+) -> None:
+    app = create_app(
+        cfg,
+        Secrets(upstream_api_key="x"),
+        upstream_transport=httpx.ASGITransport(app=fake_upstream.app),
+    )
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://governor",
+        ) as client,
+    ):
+        response = await client.get("/governor/ui")
+
+    assert response.status_code == 200
+    html = response.text
+    assert "@media (max-width:900px)" in html
+    assert "font: 14px/1.5" in html
+    assert "text-wrap:balance" in html
+    assert "text-wrap:pretty" in html
+    assert "font-variant-numeric:tabular-nums" in html
+    assert "@media (forced-colors: active)" in html
+    assert "@media (prefers-reduced-motion: reduce)" in html
+    assert "html { width:100%;max-width:100%;overflow-x:hidden; }" in html
+    assert 'nav button[aria-selected="true"]' in html
+    assert "--z-sidebar:" in html
+    assert "--z-drawer:" in html
+    assert "--z-toast:" in html
+    assert "--z-skip:" in html
+    assert "z-index:var(--z-" in html
+    assert "z-index:100;" not in html
+    assert "z-index:80;" not in html
+    assert "z-index:20;" not in html
+    assert "z-index:12;" not in html
+    assert 'class="skeleton"' in html
+    assert 'role="tablist"' in html
+    assert 'role="tab"' in html
+    assert "aria-selected=" in html
+    assert "ArrowRight" in html
+    assert "ArrowLeft" in html
+    assert 'event.key==="/"' in html
+    assert "metaKey" in html and "ctrlKey" in html
+    assert 'id="chat-prompt-error"' in html
+    assert 'autocomplete="off"' in html
+    assert 'inputmode="text"' in html
+    assert 'enterkeyhint="send"' in html
+    assert 'spellcheck="false"' in html
+    assert "required" in html
+    assert 'setAttribute("aria-invalid","true")' in html
+    assert "focus({preventScroll:false})" in html

@@ -10,5 +10,15 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
       - run: uv sync
       - run: make check
+      - name: Install UI test dependencies
+        run: npm ci
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run UI/UX accessibility regressions
+        run: npm run test:ui-ux
